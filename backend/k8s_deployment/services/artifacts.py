@@ -733,6 +733,16 @@ def ensure_kubeasz_source(release, deployment=None, bucket=None, root=None, on_p
         )
     if not preview:
         # 标记最后写：它存在就等于「这棵目录装好了」，中途崩溃留下的半成品会被下次任务重建。
+        # 外部私有仓库模式下，源码树要在落盘后立刻改写镜像地址，保证后续 ezctl 生成的
+        # 清单直接引用私有仓库（改写幂等，重复部署不会叠加）。
+        try:
+            from . import private_registry
+            registry_target = private_registry.codecare_target()
+            if registry_target.is_external:
+                private_registry.rewrite_kubeasz_tree(target, registry_target)
+        except Exception:
+            # 改写失败不阻断「源码就绪」：分发阶段会再改写一次，并在那里抛出具中文原因的错误。
+            pass
         write_marker(target / SOURCE_MARKER_NAME, {
             'release': version,
             'source_key': key,

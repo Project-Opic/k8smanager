@@ -1,0 +1,17 @@
+# k8smanager 生产入口（Traefik file provider）
+#
+# 与参照实例 k8smanager-ref.yml 抢同一个 Host，部署时会把 ref 路由改名停用；
+# 服务指向本栈的 frontend 容器（两者同在 opic-net，Traefik 用容器 DNS 回源）。
+http:
+  routers:
+    k8smanager:
+      rule: "Host(`k8smanager.opic-dev.ccoe.tech`)"
+      entryPoints: [websecure]
+      service: k8smanager
+      priority: 10
+      tls: {}
+  services:
+    k8smanager:
+      loadBalancer:
+        servers:
+          - url: "http://k8smanager-frontend:80"

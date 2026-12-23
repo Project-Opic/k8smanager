@@ -1,0 +1,97 @@
+# 私有镜像仓库与离线镜像
+
+平台安装 K8s 集群时，kubeasz 生成的清单需要能拉到 pause / calico / coredns / metrics-server 等镜像。
+上游默认做法是**在部署机临时起一个 `registry:2`**，把制品里的镜像 tar 导进去，再让节点从
+`easzlab.io.local:5000` 拉取。这种方式要求部署机能跑 docker、节点能回连部署机，在已经统一了
+私有仓库的内网环境里既不必要也不稳定。
+
+本仓库新增「外部私有仓库」模式：**仓库地址可配置，kubeasz 的镜像地址由平台自动改写，离线镜像
+直接从 `docker save` 归档导入并推送**。
+
+## 配置
+
+全部走环境变量（`backend/backend/settings.py`），也可以命令行参数临时覆盖：
+
+| 变量 | 默认 | 说明 |
+|---|---|---|
+| `K8S_DEPLOY_REGISTRY_MODE` | 空（配了 HOST 即视为 `external`） | `local` 或 `external` |
+| `K8S_DEPLOY_REGISTRY_HOST` | 空 | 仓库地址，不含协议，如 `registry.cic.cmbchina.cn` |
+| `K8S_DEPLOY_REGISTRY_PROJECT` | 空 | 项目前缀，如 `ks` → 镜像前缀 `registry.cic.cmbchina.cn/ks` |
+| `K8S_DEPLOY_REGISTRY_INSECURE` | `true` | 内网自签证书时保持 true |
+| `K8S_DEPLOY_REGISTRY_USERNAME` / `..._PASSWORD` | 空 | 推送凭据（只用于推送） |
+| `K8S_DEPLOY_OFFLINE_IMAGES_DIR` | 空 | `docker save` 归档目录；配了就优先走离线导入 |
+| `K8S_DEPLOY_CRANE_PATH` | 自动探测 | crane 可执行文件路径（镜像内已内置 `/usr/local/bin/crane`） |
+
+示例（`deploy/docker-compose.yml` 已内置同名变量）：
+
+```yaml
+K8S_DEPLOY_REGISTRY_MODE: external
+K8S_DEPLOY_REGISTRY_HOST: registry.cic.cmbchina.cn
+K8S_DEPLOY_REGISTRY_PROJECT: ks
+K8S_DEPLOY_OFFLINE_IMAGES_DIR: /data/offline-images
+```
+
+## 行为
+
+启用 `external` 后，`registry.publish_images` 不再起临时 registry、不再改节点 `/etc/hosts`，
+改由 `private_registry.publish_external` 完成：
+
+1. **登录**：优先 `crane auth login`（容器化部署没有 docker daemon），口令只走 stdin；
+2. **改写 kubeasz 源码**：`easzlab.io.local:5000` → `<host>/<project>`，并处理命名映射：
+
+   | 占位符 | 私有仓库路径 |
+   |---|---|
+   | `easzlab/cni` | `calico/cni` |
+   | `easzlab/node` | `calico/node` |
+   | `easzlab/kube-controllers` | `calico/kube-controllers` |
+   | `easzlab/coredns` | `coredns/coredns` |
+   | `easzlab/k8s-dns-node-cache` | `dns/k8s-dns-node-cache` |
+   | `easzlab/metrics-server` | `metrics-server/metrics-server` |
+   | `easzlab/pause` | `easzlab/pause` |
+   | 其它（cilium/argocd/rocketmq…） | 原命名空间平移 |
+
+   同时改 `example/config.yml`：`ENABLE_MIRROR_REGISTRY: false`、`INSECURE_REG: ["https://<host>"]`、
+   `SANDBOX_IMAGE` 指向私有前缀；containerd 的 `certs.d` 目录保持纯主机名。
+   改写幂等（写 `.private-registry.json` 标记），重复部署不会叠加。
+3. **分镜像**：
+   - 配了 `K8S_DEPLOY_OFFLINE_IMAGES_DIR`：`crane push <归档> <目标>`（从归档 `manifest.json`
+     的 `RepoTags` 推导目标名，已带项目前缀时不会重复拼接）；
+   - 否则从制品缓存（OSS）取 tar，同样用 `crane push` 推进私有仓库。
+
+## 运维命令
+
+```bash
+python manage.py kubeasz_registry show              # 生效配置 + 离线归档数量
+python manage.py kubeasz_registry plan    --root /etc/kubeasz   # 预演：统计待改写占位符
+python manage.py kubeasz_registry rewrite --root /etc/kubeasz   # 改写（幂等，--force 强制）
+python manage.py kubeasz_registry import-offline                # 导入离线镜像并推送
+```
+
+容器化部署里离线导入用一次性工具服务（不需要 docker.sock）：
+
+```bash
+docker compose --profile tools run --rm registry-import kubeasz_registry import-offline
+```
+
+## 验证
+
+```bash
+# 源码改写
+python manage.py kubeasz_registry plan --root /etc/kubeasz     # 应为 0 处
+grep -m1 'image: ' /etc/kubeasz/roles/calico/templates/calico-v3.32.yaml.j2
+#   image: registry.cic.cmbchina.cn/ks/calico/cni:{{ calico_ver }}
+
+# 仓库侧
+crane digest --insecure registry.cic.cmbchina.cn/ks/easzlab/pause:3.10.2
+```
+
+单测：`python manage.py test k8s_deployment.test_private_registry`（15 例，含改写映射/幂等/离线归档解析）。
+
+## 已知限制
+
+1. **内网 DNS 可能解析错**：本环境 `registry.cic.cmbchina.cn` 被解析到不可用地址，容器内需用
+   `extra_hosts`（compose 的 `REGISTRY_PIN_IP`）钉住真实 VIP；新建集群节点同理。
+2. **离线归档按单镜像处理**：一个 tar 建议只放一个镜像（`docker save` 单个镜像）；多镜像归档会重复推送。
+3. **local 模式仍需宿主 docker**：容器化部署请使用 `external` 模式；`local` 为上游行为保留。
+4. **附加组件镜像**：cilium/flannel/prometheus 等 `ezdown -X` 组件需要先导入私有仓库（可用
+   `import-offline` 或另行 `crane copy`），否则启用对应组件时会拉取失败。
