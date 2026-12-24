@@ -43,12 +43,12 @@ class RegistryTargetTests(SimpleTestCase):
     def test_external_target_from_overrides(self):
         """命令行/代码传入的参数优先于环境变量。"""
         target = private_registry.codecare_target(
-            mode='external', host='https://registry.cic.cmbchina.cn/', project='/ks/',
+            mode='external', host='https://registry.example.com/', project='/ks/',
         )
         self.assertTrue(target.is_external)
-        self.assertEqual(target.host, 'registry.cic.cmbchina.cn')
+        self.assertEqual(target.host, 'registry.example.com')
         self.assertEqual(target.project, 'ks')
-        self.assertEqual(target.pull_prefix, 'registry.cic.cmbchina.cn/ks')
+        self.assertEqual(target.pull_prefix, 'registry.example.com/ks')
         self.assertEqual(target.push_prefix, target.pull_prefix)
 
     def test_local_target_keeps_upstream_names(self):
@@ -101,42 +101,42 @@ class RewriteTests(SimpleTestCase):
         """easzlab/cni|node 改到 calico/*，node-problem-detector 不被误伤。"""
         root = self._tree()
         target = private_registry.codecare_target(
-            mode='external', host='registry.cic.cmbchina.cn', project='ks')
+            mode='external', host='registry.example.com', project='ks')
         private_registry.rewrite_kubeasz_tree(root, target, force=True)
         text = (root / 'roles' / 'calico' / 'templates' / 'calico.yaml.j2').read_text(encoding='utf-8')
-        self.assertIn('registry.cic.cmbchina.cn/ks/calico/cni:{{ calico_ver }}', text)
-        self.assertIn('registry.cic.cmbchina.cn/ks/calico/node:{{ calico_ver }}', text)
-        self.assertIn('registry.cic.cmbchina.cn/ks/easzlab/node-problem-detector:v1.0', text)
-        self.assertIn('registry.cic.cmbchina.cn/ks/cilium/cilium:v1.17.4', text)
+        self.assertIn('registry.example.com/ks/calico/cni:{{ calico_ver }}', text)
+        self.assertIn('registry.example.com/ks/calico/node:{{ calico_ver }}', text)
+        self.assertIn('registry.example.com/ks/easzlab/node-problem-detector:v1.0', text)
+        self.assertIn('registry.example.com/ks/cilium/cilium:v1.17.4', text)
         self.assertNotIn('easzlab.io.local:5000/', text)
 
     def test_config_switches_and_bare_host(self):
         """配置里的 INSECURE_REG 用纯主机名，SANDBOX_IMAGE 用带项目的前缀。"""
         root = self._tree()
         target = private_registry.codecare_target(
-            mode='external', host='registry.cic.cmbchina.cn', project='ks')
+            mode='external', host='registry.example.com', project='ks')
         private_registry.rewrite_kubeasz_tree(root, target, force=True)
         text = (root / 'example' / 'config.yml').read_text(encoding='utf-8')
         self.assertIn('ENABLE_MIRROR_REGISTRY: false', text)
-        self.assertIn('"https://registry.cic.cmbchina.cn"', text)
-        self.assertIn('SANDBOX_IMAGE: "registry.cic.cmbchina.cn/ks/easzlab/pause:__pause__"', text)
+        self.assertIn('"https://registry.example.com"', text)
+        self.assertIn('SANDBOX_IMAGE: "registry.example.com/ks/easzlab/pause:__pause__"', text)
         self.assertNotIn('reg.yourcompany.com', text)
 
     def test_certs_dir_is_host_only(self):
         """containerd 的 certs.d 目录必须是纯主机名，不能带项目路径。"""
         root = self._tree()
         target = private_registry.codecare_target(
-            mode='external', host='registry.cic.cmbchina.cn', project='ks')
+            mode='external', host='registry.example.com', project='ks')
         private_registry.rewrite_kubeasz_tree(root, target, force=True)
         text = (root / 'roles' / 'containerd' / 'tasks' / 'main.yml').read_text(encoding='utf-8')
-        self.assertIn('certs.d/registry.cic.cmbchina.cn"', text)
-        self.assertNotIn('certs.d/registry.cic.cmbchina.cn/ks', text)
+        self.assertIn('certs.d/registry.example.com"', text)
+        self.assertNotIn('certs.d/registry.example.com/ks', text)
 
     def test_rewrite_is_idempotent(self):
         """重复改写不叠加：第二次直接命中标记。"""
         root = self._tree()
         target = private_registry.codecare_target(
-            mode='external', host='registry.cic.cmbchina.cn', project='ks')
+            mode='external', host='registry.example.com', project='ks')
         first = private_registry.rewrite_kubeasz_tree(root, target, force=True)
         second = private_registry.rewrite_kubeasz_tree(root, target)
         self.assertGreater(len(first['changed']), 0)
@@ -171,7 +171,7 @@ class OfflineTests(SimpleTestCase):
 
     def test_offline_reference_mapping(self):
         """上游引用改写到私有前缀，并保持 kubeasz 的命名映射。"""
-        prefix = 'registry.cic.cmbchina.cn/ks'
+        prefix = 'registry.example.com/ks'
         cases = {
             'calico/cni:v3.32.4': f'{prefix}/calico/cni:v3.32.4',
             'docker.io/calico/node:v3.32.4': f'{prefix}/calico/node:v3.32.4',
@@ -184,10 +184,10 @@ class OfflineTests(SimpleTestCase):
 
     def test_offline_reference_does_not_double_project(self):
         """归档本身来自私有仓库（已含项目路径）时不能再叠一层 ks/ks。"""
-        prefix = 'registry.cic.cmbchina.cn/ks'
+        prefix = 'registry.example.com/ks'
         self.assertEqual(
             private_registry.rewrite_offline_reference(
-                'registry.cic.cmbchina.cn/ks/easzlab/pause:3.10.2', prefix, 'ks'),
+                'registry.example.com/ks/easzlab/pause:3.10.2', prefix, 'ks'),
             f'{prefix}/easzlab/pause:3.10.2',
         )
 

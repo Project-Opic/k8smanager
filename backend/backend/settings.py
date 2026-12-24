@@ -223,10 +223,10 @@ K8S_DEPLOY_WORKSPACE_TTL_SECONDS = int(os.getenv('K8S_DEPLOY_WORKSPACE_TTL_SECON
 # ---- 镜像仓库（部署集群时镜像从哪来、推到哪去） -------------------------
 # 两种模式：
 #   local    —— 平台在部署机临时起 registry:2，节点从 easzlab.io.local:5000 拉取（上游默认）；
-#   external —— 使用既有私有仓库，例如 registry.cic.cmbchina.cn/ks，镜像地址由平台改写。
+#   external —— 使用既有私有仓库，例如 registry.example.com/ks，镜像地址由平台改写。
 # 配置了 K8S_DEPLOY_REGISTRY_HOST 而未显式写 MODE 时按 external 处理。
 K8S_DEPLOY_REGISTRY_MODE = os.getenv('K8S_DEPLOY_REGISTRY_MODE', '').strip().lower()
-# 仓库地址（不含协议）与项目前缀（可空）。示例：registry.cic.cmbchina.cn + ks
+# 仓库地址（不含协议）与项目前缀（可空）。示例：registry.example.com + ks
 K8S_DEPLOY_REGISTRY_HOST = os.getenv('K8S_DEPLOY_REGISTRY_HOST', '').strip()
 K8S_DEPLOY_REGISTRY_PROJECT = os.getenv('K8S_DEPLOY_REGISTRY_PROJECT', '').strip()
 # 私有仓库多为内网自签证书，默认允许不安全连接；生产 CA 可信时设为 false。

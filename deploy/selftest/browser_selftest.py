@@ -11,7 +11,7 @@ from pathlib import Path
 
 from playwright.sync_api import sync_playwright
 
-URL = sys.argv[1] if len(sys.argv) > 1 else "https://k8smanager.opic-dev.ccoe.tech"
+URL = sys.argv[1] if len(sys.argv) > 1 else "https://k8smanager.example.com"
 SHOT = Path(sys.argv[2]) if len(sys.argv) > 2 else Path(r"D:\github\deepseek.ai\3fs-vnext\docs\images\k8smanager-login.png")
 
 

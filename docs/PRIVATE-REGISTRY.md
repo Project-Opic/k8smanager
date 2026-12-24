@@ -32,8 +32,8 @@
 | 变量 | 默认 | 说明 |
 |---|---|---|
 | `K8S_DEPLOY_REGISTRY_MODE` | 空（配了 HOST 即视为 `external`） | `local` 或 `external` |
-| `K8S_DEPLOY_REGISTRY_HOST` | 空 | 仓库地址，不含协议，如 `registry.cic.cmbchina.cn` |
-| `K8S_DEPLOY_REGISTRY_PROJECT` | 空 | 项目前缀，如 `ks` → 镜像前缀 `registry.cic.cmbchina.cn/ks` |
+| `K8S_DEPLOY_REGISTRY_HOST` | 空 | 仓库地址，不含协议，如 `registry.example.com` |
+| `K8S_DEPLOY_REGISTRY_PROJECT` | 空 | 项目前缀，如 `ks` → 镜像前缀 `registry.example.com/ks` |
 | `K8S_DEPLOY_REGISTRY_INSECURE` | `true` | 内网自签证书时保持 true |
 | `K8S_DEPLOY_REGISTRY_USERNAME` / `..._PASSWORD` | 空 | 推送凭据（只用于推送） |
 | `K8S_DEPLOY_OFFLINE_IMAGES_DIR` | 空 | `docker save` 归档目录；配了就优先走离线导入 |
@@ -45,7 +45,7 @@
 
 ```yaml
 K8S_DEPLOY_REGISTRY_MODE: external
-K8S_DEPLOY_REGISTRY_HOST: registry.cic.cmbchina.cn
+K8S_DEPLOY_REGISTRY_HOST: registry.example.com
 K8S_DEPLOY_REGISTRY_PROJECT: ks
 K8S_DEPLOY_OFFLINE_IMAGES_DIR: /data/offline-images
 ```
@@ -98,10 +98,10 @@ docker compose --profile tools run --rm registry-import kubeasz_registry import-
 # 源码改写
 python manage.py kubeasz_registry plan --root /etc/kubeasz     # 应为 0 处
 grep -m1 'image: ' /etc/kubeasz/roles/calico/templates/calico-v3.32.yaml.j2
-#   image: registry.cic.cmbchina.cn/ks/calico/cni:{{ calico_ver }}
+#   image: registry.example.com/ks/calico/cni:{{ calico_ver }}
 
 # 仓库侧
-crane digest --insecure registry.cic.cmbchina.cn/ks/easzlab/pause:3.10.2
+crane digest --insecure registry.example.com/ks/easzlab/pause:3.10.2
 ```
 
 单测：`python manage.py test k8s_deployment.test_private_registry`（15 例，含改写映射/幂等/离线归档解析）。
@@ -122,7 +122,7 @@ crane digest --insecure registry.cic.cmbchina.cn/ks/easzlab/pause:3.10.2
 
     K8S_DEPLOY_ARTIFACT_LOCAL_DIR=/data/kubeasz-artifacts
     K8S_DEPLOY_REGISTRY_PRELOADED=true          # 镜像已推送到 ks，跳过重复推送
-    K8S_DEPLOY_REGISTRY_HOST=registry.cic.cmbchina.cn
+    K8S_DEPLOY_REGISTRY_HOST=registry.example.com
     K8S_DEPLOY_REGISTRY_PROJECT=ks
 
 版本出现在部署向导的前提是**部署基线**里有对应行（`k8s_config.K8sVersionMapping`，
@@ -134,7 +134,7 @@ crane digest --insecure registry.cic.cmbchina.cn/ks/easzlab/pause:3.10.2
 
 ## 已知限制
 
-1. **内网 DNS 可能解析错**：本环境 `registry.cic.cmbchina.cn` 被解析到不可用地址，容器内需用
+1. **内网 DNS 可能解析错**：本环境 `registry.example.com` 被解析到不可用地址，容器内需用
    `extra_hosts`（compose 的 `REGISTRY_PIN_IP`）钉住真实 VIP；新建集群节点同理。
 2. **离线归档按单镜像处理**：一个 tar 建议只放一个镜像（`docker save` 单个镜像）；多镜像归档会重复推送。
 3. **local 模式仍需宿主 docker**：容器化部署请使用 `external` 模式；`local` 为上游行为保留。

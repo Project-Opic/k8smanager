@@ -146,7 +146,7 @@ onMounted(load)
     <div class="registry-head">
       <div>
         <h3>私有镜像仓库</h3>
-        <p>kubeasz 安装集群时的镜像来源。保存后，平台的 ansible/配置会被改写到该仓库（如 registry.cic.cmbchina.cn/ks）。</p>
+        <p>kubeasz 安装集群时的镜像来源。保存后，平台的 ansible/配置会被改写到该仓库（如 registry.example.com/ks）。</p>
       </div>
       <span class="registry-badge" :class="{ on: info.from_db }">{{ info.from_db ? '来自平台设置' : '来自环境变量' }}</span>
     </div>
@@ -154,7 +154,7 @@ onMounted(load)
     <div class="registry-grid">
       <label>
         <span>仓库地址</span>
-        <input v-model.trim="form.host" placeholder="registry.cic.cmbchina.cn" :disabled="loading" />
+        <input v-model.trim="form.host" placeholder="registry.example.com" :disabled="loading" />
       </label>
       <label>
         <span>项目前缀</span>

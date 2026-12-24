@@ -3,13 +3,13 @@
 平台默认的镜像分发方式是在部署机上临时起一个 ``registry:2``，把 kubeasz 制品里的
 镜像 tar 导进去，再让集群节点从 ``easzlab.io.local:5000`` 拉取（见 ``registry``）。
 这种方式要求**部署机能跑 docker 且节点能回连部署机**；在已经统一了私有仓库的
-环境里（例如 ``registry.cic.cmbchina.cn/ks``）既多余又不可用。
+环境里（例如 ``registry.example.com/ks``）既多余又不可用。
 
 本模块提供「外部私有仓库」模式：
 
 1. **可配置**：仓库地址与项目前缀来自环境变量（也可由调用方显式覆盖），
-   例如 ``K8S_DEPLOY_REGISTRY_HOST=registry.cic.cmbchina.cn``、
-   ``K8S_DEPLOY_REGISTRY_PROJECT=ks`` → 镜像前缀 ``registry.cic.cmbchina.cn/ks``；
+   例如 ``K8S_DEPLOY_REGISTRY_HOST=registry.example.com``、
+   ``K8S_DEPLOY_REGISTRY_PROJECT=ks`` → 镜像前缀 ``registry.example.com/ks``；
 2. **离线镜像文件**：``K8S_DEPLOY_OFFLINE_IMAGES_DIR`` 指向 ``docker save`` 产物目录时，
    直接 ``docker load`` → 重打 tag → 推送，不再从 OSS 拉 tar；
 3. **kubeasz 改写**：把 kubeasz 源码里的 ``easzlab.io.local:5000`` 占位符改写成

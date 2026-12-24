@@ -21,8 +21,8 @@ python -m pip install playwright requests
 | `browser_all_pages.py <base> [shot_dir]` | 从 `/api/v1/public/navigation` 取权威页面清单，逐页打开并截图 |
 
 ```bash
-python deploy/selftest/browser_selftest.py https://k8smanager.opic-dev.ccoe.tech
-python deploy/selftest/browser_all_pages.py https://k8smanager.opic-dev.ccoe.tech out/pages
+python deploy/selftest/browser_selftest.py https://k8smanager.example.com
+python deploy/selftest/browser_all_pages.py https://k8smanager.example.com out/pages
 ```
 
 全部脚本都带 `ignore_https_errors`（内网自签证书）、`headless=True`、独立上下文，

@@ -13,16 +13,16 @@
 
 HA-INFRA 无外网，基础镜像已在私有仓库：
 
-- `registry.opic-dev.ccoe.tech/opic/base/python:3.12-slim`
-- `registry.opic-dev.ccoe.tech/opic/base/nginx:1.27-alpine`
+- `registry.example.com/opic/base/python:3.12-slim`
+- `registry.example.com/opic/base/nginx:1.27-alpine`
 
 ```bash
 # 构建上下文（后端）：backend/ + deploy/Dockerfile.backend + bin/crane（crane 可从 go-containerregistry 发行版取）
 docker build --network host --build-arg HTTPS_PROXY=http://<proxy>:80 \
-  -f deploy/Dockerfile.backend -t registry.opic-dev.ccoe.tech/opic/k8smanager:<tag> .
+  -f deploy/Dockerfile.backend -t registry.example.com/opic/k8smanager:<tag> .
 
 # 前端：先在带 Node 的机器 npm run build，再把 dist/ + deploy/nginx.conf 打进去
-docker build -t registry.opic-dev.ccoe.tech/opic/k8smanager-frontend:<tag> frontend-context/
+docker build -t registry.example.com/opic/k8smanager-frontend:<tag> frontend-context/
 ```
 
 ## 运行

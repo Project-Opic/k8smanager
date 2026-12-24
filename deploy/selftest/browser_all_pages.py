@@ -17,7 +17,7 @@ import requests
 import urllib3
 from playwright.sync_api import sync_playwright
 
-BASE = sys.argv[1] if len(sys.argv) > 1 else "https://k8smanager.opic-dev.ccoe.tech"
+BASE = sys.argv[1] if len(sys.argv) > 1 else "https://k8smanager.example.com"
 SHOT_DIR = Path(sys.argv[2]) if len(sys.argv) > 2 else Path(r"D:\github\deepseek.ai\3fs-vnext\docs\images\k8smanager-pages")
 
 urllib3.disable_warnings()

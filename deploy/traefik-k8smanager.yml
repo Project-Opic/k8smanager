@@ -5,7 +5,7 @@
 http:
   routers:
     k8smanager:
-      rule: "Host(`k8smanager.opic-dev.ccoe.tech`)"
+      rule: "Host(`k8smanager.example.com`)"
       entryPoints: [websecure]
       service: k8smanager
       priority: 10

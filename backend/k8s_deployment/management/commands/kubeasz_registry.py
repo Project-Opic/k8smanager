@@ -41,7 +41,7 @@ class Command(BaseCommand):
                             help='kubeasz 源码目录（默认取 settings.K8S_DEPLOY_KUBEASZ_ROOT）')
         parser.add_argument('--dir', dest='offline_dir', default='',
                             help='离线镜像目录（默认取 settings.K8S_DEPLOY_OFFLINE_IMAGES_DIR）')
-        parser.add_argument('--registry', dest='host', default='', help='仓库地址，如 registry.cic.cmbchina.cn')
+        parser.add_argument('--registry', dest='host', default='', help='仓库地址，如 registry.example.com')
         parser.add_argument('--project', default='', help='项目前缀，如 ks')
         parser.add_argument('--force', action='store_true', help='忽略标记强制改写')
         parser.add_argument('--dry-run', action='store_true', help='只统计，不落盘')

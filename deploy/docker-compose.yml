@@ -1,16 +1,16 @@
-# k8smanager 生产部署栈（HA-INFRA）
+﻿# k8smanager 生产部署栈（HA-INFRA）
 #
 # 三容器：frontend(nginx: SPA + 反代) / app(daphne: API + WebSocket) / worker(部署状态机常驻)
 # 入口由 .141 的 Traefik file provider 承接（deploy/traefik-k8smanager.yml），域名：
-#   https://k8smanager.opic-dev.ccoe.tech
+#   https://k8smanager.example.com
 name: k8smanager
 
 x-app-env: &app-env
   TZ: Asia/Shanghai
   DJANGO_DEBUG: "false"                     # SPA 由 nginx 托管，后端不再需要 DEBUG
-  DJANGO_ALLOWED_HOSTS: "k8smanager.opic-dev.ccoe.tech,127.0.0.1,localhost"
-  CSRF_TRUSTED_ORIGINS: "https://k8smanager.opic-dev.ccoe.tech"
-  CORS_ALLOWED_ORIGINS: "https://k8smanager.opic-dev.ccoe.tech"
+  DJANGO_ALLOWED_HOSTS: "${APP_DOMAIN:-k8smanager.example.com},127.0.0.1,localhost"
+  CSRF_TRUSTED_ORIGINS: "https://${APP_DOMAIN:-k8smanager.example.com}"
+  CORS_ALLOWED_ORIGINS: "https://${APP_DOMAIN:-k8smanager.example.com}"
   DJANGO_DB_PATH: /app/data/db.sqlite3
   K8S_DEPLOY_STATE_ROOT: /var/lib/k8smanager
   # 生产由 worker 容器常驻推进，关闭「提交任务即拉起一次性 worker」
@@ -19,7 +19,7 @@ x-app-env: &app-env
   # ── 私有镜像仓库（离线安装用）────────────────────────────────────────
   # external 模式下平台不再自建 registry，而是把 kubeasz 镜像地址改写到该仓库并推上去。
   K8S_DEPLOY_REGISTRY_MODE: ${K8S_DEPLOY_REGISTRY_MODE:-external}
-  K8S_DEPLOY_REGISTRY_HOST: ${K8S_DEPLOY_REGISTRY_HOST:-registry.cic.cmbchina.cn}
+  K8S_DEPLOY_REGISTRY_HOST: ${K8S_DEPLOY_REGISTRY_HOST:-registry.example.com}
   K8S_DEPLOY_REGISTRY_PROJECT: ${K8S_DEPLOY_REGISTRY_PROJECT:-ks}
   K8S_DEPLOY_REGISTRY_INSECURE: ${K8S_DEPLOY_REGISTRY_INSECURE:-true}
   K8S_DEPLOY_REGISTRY_USERNAME: ${K8S_DEPLOY_REGISTRY_USERNAME:-}
@@ -34,7 +34,7 @@ x-app-env: &app-env
 # 内网 DNS 把仓库域名解析到了不可用地址时，用 REGISTRY_PIN_IP 钉住真实 VIP；
 # 留空则不加 hosts 映射（DNS 正常的环境不需要）。
 x-extra-hosts: &app-extra-hosts
-  - "registry.cic.cmbchina.cn:${REGISTRY_PIN_IP:-55.149.17.217}"
+  - "registry.example.com:${REGISTRY_PIN_IP:-10.0.0.10}"
 
 services:
   app:
@@ -84,7 +84,7 @@ services:
       - k8smanager-uploads:/data/uploads:ro
     ports:
       # 三节点 DNS 轮询，133/134 的 Traefik 需跨主机回源，故绑定本机地址高位端口
-      - "55.32.170.141:18010:80"
+      - "${FRONTEND_BIND:-127.0.0.1:18010}:80"
     networks: [opic-net]
 
   # 离线镜像导入工具（按需运行，不常驻）：
