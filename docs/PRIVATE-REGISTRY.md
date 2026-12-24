@@ -14,10 +14,15 @@
 
 | 层 | 位置 | 说明 |
 |---|---|---|
-| 1. 运行配置（权威） | `/opt/opic/apps/k8smanager/.env` | 服务器上的实际取值；`docker compose` 自动读取，权限 600 |
-| 2. 编排透传 | `deploy/docker-compose.yml` 的 `x-app-env` | 用 `${VAR:-默认值}` 把 .env 传给 app/worker/registry-import 三个容器 |
-| 3. 应用解析 | `backend/backend/settings.py`（`K8S_DEPLOY_REGISTRY_*`）→ `k8s_deployment/services/private_registry.py:codecare_target()` | 显式参数 > 环境变量 > 默认值 |
-| 4. 命令行覆盖 | `python manage.py kubeasz_registry --registry H --project P ...` | 临时验证用，不改 .env |
+| 1. **平台设置（UI，推荐）** | 平台设置 → 基础配置 → **私有镜像仓库** 卡片 | 存在 `SystemSetting(key='k8s.registry')`，保存即生效；优先级最高（高于环境变量） |
+| 2. 运行配置（兜底） | `/opt/opic/apps/k8smanager/.env` | `docker compose` 自动读取，权限 600；UI 未配置时用这里的值 |
+| 3. 编排透传 | `deploy/docker-compose.yml` 的 `x-app-env` | 用 `${VAR:-默认值}` 把 .env 传给 app/worker/registry-import 三个容器 |
+| 4. 应用解析 | `backend/backend/settings.py` → `private_registry.codecare_target()` | 显式参数 > 平台设置 > 环境变量 > 默认值 |
+| 5. 命令行覆盖 | `python manage.py kubeasz_registry --registry H --project P ...` | 临时验证用，不改任何配置 |
+
+界面入口：**登录 → 平台管理 → 平台设置 → 基础配置**，页面顶部的「私有镜像仓库」卡片提供
+仓库地址 / 项目前缀 / 推送账号 / 推送口令 / 信任自签证书，以及「保存」「测试连接」「立即改写 kubeasz」三个按钮；
+卡片右上角徽标会显示当前配置「来自平台设置」还是「来自环境变量」。
 
 改完 `.env` 后执行 `docker compose up -d` 生效（app 与 worker 都要重建）。
 当前环境的实际值可用 `docker exec k8smanager-app python manage.py kubeasz_registry show` 查看（不回显口令）。
