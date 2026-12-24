@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 集群部署向导第一步「集群信息」的共享类型、下拉选项与校验规则。
  */
 
@@ -140,6 +140,7 @@ export type DeploySystemGroup = {
 export const CNI_PLUGIN_OPTIONS = [
   { value: 'calico', label: 'Calico' },
   { value: 'flannel', label: 'Flannel' },
+  { value: 'cilium', label: 'Cilium' },
 ]
 
 /**
