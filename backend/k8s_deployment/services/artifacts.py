@@ -1,4 +1,4 @@
-"""从 OSS 获取 kubeasz 制品：清单读取、下载与 SHA-256 校验、内容寻址缓存、源码解压自检。
+﻿"""从 OSS 获取 kubeasz 制品：清单读取、下载与 SHA-256 校验、内容寻址缓存、源码解压自检。
 
 制品由 ``ops/management/commands/sync_kubeasz_artifacts.py`` 同步到 OSS，目录约定为::
 
@@ -307,6 +307,7 @@ def supported_system_tokens(release, bucket=None):
 ADDON_IMAGE_PATTERNS = {
     'calico': ('calico',),
     'flannel': ('flannel',),
+    'cilium': ('cilium',),
     'metrics_server': ('metrics-server',),
     'ingress': ('ingress-nginx',),
 }

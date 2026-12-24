@@ -78,6 +78,7 @@ class K8sDeployment(TimeStampedModel):
     CNI_PLUGINS = [
         ('calico', 'Calico'),
         ('flannel', 'Flannel'),
+        ('cilium', 'Cilium'),
     ]
 
     organization = models.ForeignKey(
