@@ -234,7 +234,11 @@ def _extract_local_archive(archive, destination, wipe=True):
         _extract_zip(archive, destination, wipe=False)
         return
     with tarfile.open(archive, 'r:*') as tar:
-        tar.extractall(destination)
+        # filter='data'（Python 3.12+）拒绝绝对路径与 .. 穿越；老解释器没有该参数时退回默认行为。
+        try:
+            tar.extractall(destination, filter='data')
+        except TypeError:
+            tar.extractall(destination)
 
 
 def artifact_index(bucket=None):
