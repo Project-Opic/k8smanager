@@ -13,6 +13,7 @@ from urllib.parse import quote
 import requests
 from django.core.mail import EmailMultiAlternatives
 from django.core.mail.backends.smtp import EmailBackend
+from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
 
@@ -75,12 +76,13 @@ def notification_delivery_settings():
 def platform_name():
     """读取测试通知中使用的平台名称。
 
-    返回：基础设置中的平台名称，未配置时返回 Ongrid。
+    返回：基础设置中的平台名称，未配置时用 settings.PLATFORM_DISPLAY_NAME。
     副作用：只读取数据库。
     """
     setting = SystemSetting.objects.filter(key='platform').first()
     value = setting.value if setting and isinstance(setting.value, dict) else {}
-    return str(value.get('name') or 'Ongrid').strip()[:120] or 'Ongrid'
+    fallback = getattr(settings, 'PLATFORM_DISPLAY_NAME', '') or '平台'
+    return str(value.get('name') or fallback).strip()[:120] or fallback
 
 
 def _required_channel(config, fields, channel_label):

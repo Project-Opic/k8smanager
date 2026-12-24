@@ -1,4 +1,4 @@
-<script setup lang="ts">
+﻿<script setup lang="ts">
 import { Cloud, Container, DatabaseBackup, Edit3, Eye, EyeOff, GitBranch, Plus, RefreshCw, ServerCog, ShieldCheck, SlidersHorizontal, Terminal, Upload } from 'lucide-vue-next'
 import { computed, reactive, ref, watch } from 'vue'
 
@@ -153,7 +153,7 @@ const settings = computed(() => ({
 }))
 
 const platformValue = computed(() => ({
-  name: 'Ongrid',
+  name: '',
   logo_url: '/assets/brand/logo.svg',
   ...(settings.value.platform?.value || {}),
 }))

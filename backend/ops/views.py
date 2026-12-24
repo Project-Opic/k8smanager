@@ -2148,7 +2148,7 @@ class PublicPlatformSettingsView(APIView):
         raw_logo_url = value.get('logo_url')
         logo_url = serializers.normalize_local_asset_path(raw_logo_url) if raw_logo_url else DEFAULT_PLATFORM_LOGO_URL
         return Response({
-            'name': value.get('name') or 'Ongrid',
+            'name': value.get('name') or getattr(settings, 'PLATFORM_DISPLAY_NAME', '') or '平台',
             'logo_url': logo_url,
             **filing,
             'captcha_enabled': bool(login_config.get('captcha_enabled')),

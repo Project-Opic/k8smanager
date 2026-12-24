@@ -8,6 +8,7 @@ from datetime import timedelta
 from urllib.parse import quote, urlencode
 
 from django.core.cache import cache
+from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
 
@@ -230,7 +231,7 @@ def setup_payload(token, transaction_payload, username):
     save_login_transaction(token, transaction_payload, timeout=OTP_SETUP_SECONDS)
     setting = SystemSetting.objects.filter(key='platform').order_by('organization_id', 'id').first()
     value = setting.value if setting and isinstance(setting.value, dict) else {}
-    issuer = str(value.get('name') or 'Ongrid').strip()[:80]
+    issuer = str(value.get('name') or getattr(settings, 'PLATFORM_DISPLAY_NAME', '') or '平台').strip()[:80]
     label = quote(f'{issuer}:{username}', safe='')
     query = urlencode({
         'secret': secret,
