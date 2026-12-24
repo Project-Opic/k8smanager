@@ -10,6 +10,18 @@
 
 ## 配置
 
+### 配置写在哪（按生效顺序）
+
+| 层 | 位置 | 说明 |
+|---|---|---|
+| 1. 运行配置（权威） | `/opt/opic/apps/k8smanager/.env` | 服务器上的实际取值；`docker compose` 自动读取，权限 600 |
+| 2. 编排透传 | `deploy/docker-compose.yml` 的 `x-app-env` | 用 `${VAR:-默认值}` 把 .env 传给 app/worker/registry-import 三个容器 |
+| 3. 应用解析 | `backend/backend/settings.py`（`K8S_DEPLOY_REGISTRY_*`）→ `k8s_deployment/services/private_registry.py:codecare_target()` | 显式参数 > 环境变量 > 默认值 |
+| 4. 命令行覆盖 | `python manage.py kubeasz_registry --registry H --project P ...` | 临时验证用，不改 .env |
+
+改完 `.env` 后执行 `docker compose up -d` 生效（app 与 worker 都要重建）。
+当前环境的实际值可用 `docker exec k8smanager-app python manage.py kubeasz_registry show` 查看（不回显口令）。
+
 全部走环境变量（`backend/backend/settings.py`），也可以命令行参数临时覆盖：
 
 | 变量 | 默认 | 说明 |
@@ -21,6 +33,8 @@
 | `K8S_DEPLOY_REGISTRY_USERNAME` / `..._PASSWORD` | 空 | 推送凭据（只用于推送） |
 | `K8S_DEPLOY_OFFLINE_IMAGES_DIR` | 空 | `docker save` 归档目录；配了就优先走离线导入 |
 | `K8S_DEPLOY_CRANE_PATH` | 自动探测 | crane 可执行文件路径（镜像内已内置 `/usr/local/bin/crane`） |
+| `K8S_DEPLOY_REGISTRY_PRELOADED` | `false` | 镜像已灌入私有仓库时置 `true`：部署阶段只改写 kubeasz 地址，不重复推送 |
+| `K8S_DEPLOY_ARTIFACT_LOCAL_DIR` | 空 | 本地制品源目录（内网自备 kubeasz 版本，见下节） |
 
 示例（`deploy/docker-compose.yml` 已内置同名变量）：
 
@@ -86,6 +100,32 @@ crane digest --insecure registry.cic.cmbchina.cn/ks/easzlab/pause:3.10.2
 ```
 
 单测：`python manage.py test k8s_deployment.test_private_registry`（15 例，含改写映射/幂等/离线归档解析）。
+
+## 内网自备 kubeasz 版本（本地制品源）
+
+上游 OSS 只同步到某个版本（当前到 3.7.0）时，内网可以自己提供更新的 kubeasz
+（例如 **3.7.1**）：把制品按 OSS 的目录约定放到 `K8S_DEPLOY_ARTIFACT_LOCAL_DIR`，
+平台会**优先读本地**，读不到才回落 OSS。
+
+    /opt/opic/kubeasz-artifacts/            # 挂载到容器 /data/kubeasz-artifacts
+    ├── index.json                          # 版本总览（可选）
+    └── releases/3.7.1/
+        ├── manifest.json                   # default_images / image_archives / selected_systems
+        └── source/kubeasz-3.7.1.tar.gz     # 上游 tag 的源码包（也支持 .zip）
+
+配合两开关即可在无外网环境部署新版本：
+
+    K8S_DEPLOY_ARTIFACT_LOCAL_DIR=/data/kubeasz-artifacts
+    K8S_DEPLOY_REGISTRY_PRELOADED=true          # 镜像已推送到 ks，跳过重复推送
+    K8S_DEPLOY_REGISTRY_HOST=registry.cic.cmbchina.cn
+    K8S_DEPLOY_REGISTRY_PROJECT=ks
+
+版本出现在部署向导的前提是**部署基线**里有对应行（`k8s_config.K8sVersionMapping`，
+平台「配置中心 → 版本对应关系」）。3.7.1 已由数据迁移 `k8s_config/0008_add_kubeasz_371`
+补入：`Kubernetes 1.36.6 ↔ kubeasz 3.7.1`，支持系统沿用 3.7.0 的 13 项。
+
+> 版本号对应关系：kubeasz 3.7.0 自带 K8s v1.36.3，3.7.1 自带 **v1.36.6**，
+> 因此基线里用 `1.36.6` 作为该行的 Kubernetes 版本标签（`kubernetes_version` 唯一）。
 
 ## 已知限制
 
