@@ -33,7 +33,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from . import artifacts, compiler, node_registry
+from . import artifacts, compiler, node_registry, private_registry
 
 # 节点侧统一用这个名字拉镜像，来自 kubeasz 的全局约定，平台改不了。
 REGISTRY_HOST = 'easzlab.io.local:5000'
@@ -155,14 +155,16 @@ def _basename(image):
     return image.rsplit('/', 1)[-1]
 
 
-def pull_reference(image, namespace):
+def pull_reference(image, namespace, host=REGISTRY_HOST):
     """节点实际会去拉镜像的那个名字。
 
-    参数：`image` 表示源镜像引用；`namespace` 表示 registry 命名空间。
-    返回：返回 ``easzlab.io.local:5000/<NS>/<名字>:<标签>``。
+    参数：`image` 表示源镜像引用；`namespace` 表示 registry 命名空间；
+        `host` 表示节点侧前缀，默认 kubeasz 约定的 ``easzlab.io.local:5000``，
+        使用外部私有仓库时传 ``<host>/<project>``。
+    返回：返回 ``<host>/<NS>/<名字>:<标签>``。
     副作用：纯计算，不修改持久化数据。
     """
-    return f'{REGISTRY_HOST}/{namespace}/{_basename(image)}'
+    return f'{host}/{namespace}/{_basename(image)}'
 
 
 def push_reference(image, namespace, push_host=PUSH_HOST):
@@ -198,11 +200,12 @@ def selected_options(deployment):
     return options
 
 
-def build_plan(deployment, manifest, namespaces, push_host=PUSH_HOST):
+def build_plan(deployment, manifest, namespaces, push_host=PUSH_HOST, pull_prefix=None):
     """算出本次部署要推哪些镜像。
 
     参数：`deployment` 表示 K8sDeployment 实例；`manifest` 表示 release 清单；
-        `namespaces` 表示源镜像到命名空间的对照表；`push_host` 表示推送目标的 ``地址:端口``。
+        `namespaces` 表示源镜像到命名空间的对照表；`push_host` 表示推送目标的 ``地址:端口``；
+        `pull_prefix` 表示集群侧拉取前缀，外部私有仓库模式下是 ``<host>/<project>``。
     返回：返回 [{image, key, sha256, pull_ref, push_ref}] 列表。
     副作用：纯计算，不修改持久化数据。
 
@@ -256,7 +259,7 @@ def build_plan(deployment, manifest, namespaces, push_host=PUSH_HOST):
             'image': image,
             'key': str(item.get('key') or ''),
             'sha256': str(item.get('sha256') or ''),
-            'pull_ref': pull_reference(image, namespace),
+            'pull_ref': pull_reference(image, namespace, pull_prefix or REGISTRY_HOST),
             'push_ref': push_reference(image, namespace, push_host),
         })
     return plan
@@ -642,6 +645,13 @@ def publish_images(context, runner_instance, deployment, kubeasz_root, release,
         raise RegistryError('ezdown_missing', f'kubeasz 源码里缺少 ezdown：{ezdown}')
     namespaces = registry_namespaces(ezdown.read_text(encoding='utf-8', errors='replace'))
     manifest = artifacts.release_manifest(release)
+    # 外部私有仓库模式：不起临时 registry、不改节点解析，交给 private_registry 全权处理
+    # （登录 → 改写 kubeasz 源码 → 离线导入或从制品拉取后推送）。
+    target = private_registry.codecare_target()
+    if target.is_external:
+        return private_registry.publish_external(
+            context, runner_instance, deployment, kubeasz_root, release, target=target,
+        )
     # 先按平台本机地址算一遍计划：制品里缺镜像、命名空间与源码对不上都属于配置错误，
     # 应当在动 docker、连节点之前就报出来。
     plan = build_plan(deployment, manifest, namespaces)

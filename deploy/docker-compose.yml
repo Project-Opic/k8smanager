@@ -1,0 +1,113 @@
+﻿# k8smanager 生产部署栈（HA-INFRA）
+#
+# 三容器：frontend(nginx: SPA + 反代) / app(daphne: API + WebSocket) / worker(部署状态机常驻)
+# 入口由 .141 的 Traefik file provider 承接（deploy/traefik-k8smanager.yml），域名：
+#   https://k8smanager.example.com
+name: k8smanager
+
+x-app-env: &app-env
+  TZ: Asia/Shanghai
+  DJANGO_DEBUG: "false"                     # SPA 由 nginx 托管，后端不再需要 DEBUG
+  DJANGO_ALLOWED_HOSTS: "${APP_DOMAIN:-k8smanager.example.com},127.0.0.1,localhost"
+  CSRF_TRUSTED_ORIGINS: "https://${APP_DOMAIN:-k8smanager.example.com}"
+  CORS_ALLOWED_ORIGINS: "https://${APP_DOMAIN:-k8smanager.example.com}"
+  DJANGO_DB_PATH: /app/data/db.sqlite3
+  K8S_DEPLOY_STATE_ROOT: /var/lib/k8smanager
+  # 生产由 worker 容器常驻推进，关闭「提交任务即拉起一次性 worker」
+  K8S_DEPLOY_AUTOSTART_WORKER: "false"
+  TRUSTED_PROXY_IPS: "172.16.0.0/12,127.0.0.1/32"
+  # ── 私有镜像仓库（离线安装用）────────────────────────────────────────
+  # external 模式下平台不再自建 registry，而是把 kubeasz 镜像地址改写到该仓库并推上去。
+  K8S_DEPLOY_REGISTRY_MODE: ${K8S_DEPLOY_REGISTRY_MODE:-external}
+  K8S_DEPLOY_REGISTRY_HOST: ${K8S_DEPLOY_REGISTRY_HOST:-registry.example.com}
+  K8S_DEPLOY_REGISTRY_PROJECT: ${K8S_DEPLOY_REGISTRY_PROJECT:-ks}
+  K8S_DEPLOY_REGISTRY_INSECURE: ${K8S_DEPLOY_REGISTRY_INSECURE:-true}
+  K8S_DEPLOY_REGISTRY_USERNAME: ${K8S_DEPLOY_REGISTRY_USERNAME:-}
+  K8S_DEPLOY_REGISTRY_PASSWORD: ${K8S_DEPLOY_REGISTRY_PASSWORD:-}
+  # 离线镜像目录：放 docker save 产物即可走「本地 load → 重打 tag → 推送」
+  K8S_DEPLOY_OFFLINE_IMAGES_DIR: ${K8S_DEPLOY_OFFLINE_IMAGES_DIR:-/data/offline-images}
+  # 镜像已预置到私有仓库时跳过推送（只改写 kubeasz 镜像地址）
+  K8S_DEPLOY_REGISTRY_PRELOADED: ${K8S_DEPLOY_REGISTRY_PRELOADED:-true}
+  # 本地制品源：内网自备 kubeasz 版本（如 3.7.1）的 index/manifest/source
+  K8S_DEPLOY_ARTIFACT_LOCAL_DIR: ${K8S_DEPLOY_ARTIFACT_LOCAL_DIR:-/data/kubeasz-artifacts}
+
+# 内网 DNS 把仓库域名解析到了不可用地址时，用 REGISTRY_PIN_IP 钉住真实 VIP；
+# 留空则不加 hosts 映射（DNS 正常的环境不需要）。
+x-extra-hosts: &app-extra-hosts
+  - "registry.example.com:${REGISTRY_PIN_IP:-10.0.0.10}"
+
+services:
+  app:
+    image: ${IMAGE_APP:?IMAGE_APP 未配置}
+    container_name: k8smanager-app
+    restart: always
+    environment: *app-env
+    extra_hosts: *app-extra-hosts
+    volumes:
+      - k8smanager-data:/app/data
+      - k8smanager-state:/var/lib/k8smanager
+      - k8smanager-uploads:/app/front/public/uploads
+      - ${OFFLINE_IMAGES_HOST_DIR:-/opt/opic/offline-images}:/data/offline-images
+      - ${KUBEASZ_ARTIFACTS_HOST_DIR:-/opt/opic/kubeasz-artifacts}:/data/kubeasz-artifacts
+    healthcheck:
+      test: ["CMD-SHELL", "python -c 'import urllib.request,sys; sys.exit(0 if urllib.request.urlopen(\"http://127.0.0.1:8000/api/v1/public/platform\", timeout=3).status==200 else 1)'"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+    networks: [opic-net]
+
+  worker:
+    image: ${IMAGE_APP:?IMAGE_APP 未配置}
+    container_name: k8smanager-worker
+    restart: always
+    command: ["python", "manage.py", "run_deploy_worker"]
+    environment: *app-env
+    extra_hosts: *app-extra-hosts
+    volumes:
+      - k8smanager-data:/app/data
+      - k8smanager-state:/var/lib/k8smanager
+      - k8smanager-uploads:/app/front/public/uploads
+      - ${OFFLINE_IMAGES_HOST_DIR:-/opt/opic/offline-images}:/data/offline-images
+      - ${KUBEASZ_ARTIFACTS_HOST_DIR:-/opt/opic/kubeasz-artifacts}:/data/kubeasz-artifacts
+    depends_on:
+      app:
+        condition: service_healthy
+    networks: [opic-net]
+
+  frontend:
+    image: ${IMAGE_FRONTEND:?IMAGE_FRONTEND 未配置}
+    container_name: k8smanager-frontend
+    restart: always
+    volumes:
+      # 静态资源内置于镜像；上传目录与后端共享，直连托管
+      - k8smanager-uploads:/data/uploads:ro
+    ports:
+      # 三节点 DNS 轮询，133/134 的 Traefik 需跨主机回源，故绑定本机地址高位端口
+      - "${FRONTEND_BIND:-127.0.0.1:18010}:80"
+    networks: [opic-net]
+
+  # 离线镜像导入工具（按需运行，不常驻）：
+  #   docker compose --profile tools run --rm registry-import \
+  #     python manage.py kubeasz_registry import-offline
+  # 走 crane 直接推送，不需要 docker.sock；常驻的 app/worker 同样不接触宿主 docker。
+  registry-import:
+    image: ${IMAGE_APP:?IMAGE_APP 未配置}
+    profiles: ["tools"]
+    container_name: k8smanager-registry-import
+    entrypoint: ["python", "manage.py"]
+    environment: *app-env
+    extra_hosts: *app-extra-hosts
+    volumes:
+      - ${OFFLINE_IMAGES_HOST_DIR:-/opt/opic/offline-images}:/data/offline-images
+    networks: [opic-net]
+
+networks:
+  opic-net:
+    external: true
+    name: opic-net
+
+volumes:
+  k8smanager-data:
+  k8smanager-state:
+  k8smanager-uploads:

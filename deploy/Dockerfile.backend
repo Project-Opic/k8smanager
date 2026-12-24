@@ -1,0 +1,36 @@
+# k8smanager 后端镜像（Daphne：HTTP + WebSocket）
+#
+# HA-INFRA 无外网，基础镜像由 registry.opic-dev.ccoe.tech/opic/base/ 提供（python:3.12-slim 镜像化）。
+# 依赖安装走企业代理（构建时传入 HTTPS_PROXY），运行时不依赖外网。
+FROM registry.opic-dev.ccoe.tech/opic/base/python:3.12-slim
+
+ARG HTTPS_PROXY=""
+ARG HTTP_PROXY=""
+ARG PIP_INDEX_URL="https://pypi.tuna.tsinghua.edu.cn/simple"
+
+ENV TZ=Asia/Shanghai \
+    PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1
+
+WORKDIR /app
+
+# 先装依赖，利用层缓存；requirements 变动才重装
+COPY backend/requirements.txt /app/requirements.txt
+RUN pip install --no-cache-dir -i "$PIP_INDEX_URL" -r /app/requirements.txt
+
+COPY backend/ /app/
+
+# crane（go-containerregistry）：离线镜像导入与私有仓库推送都走它 —— 直接读写仓库，
+# 既不依赖 docker daemon，也不受 dockerd 对内网自签仓库的 TLS 限制。
+COPY bin/crane /usr/local/bin/crane
+RUN chmod 0755 /usr/local/bin/crane
+
+# 运行期目录：SQLite、部署状态、上传文件（compose 挂卷）
+RUN mkdir -p /app/data /var/lib/k8smanager /app/front/public/uploads \
+    && chmod 0755 /var/lib/k8smanager
+
+EXPOSE 8000
+
+# 默认起 API+WS；worker 服务在 compose 里覆盖 command
+CMD ["daphne", "-b", "0.0.0.0", "-p", "8000", "backend.asgi:application"]

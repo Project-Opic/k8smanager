@@ -1,4 +1,4 @@
-<script setup lang="ts">
+﻿<script setup lang="ts">
 import { Bot, CheckCircle2, Edit3, FileKey2, KeyRound, ListFilter, LoaderCircle, LogIn, Mail, MessageSquareText, Plus, RadioTower, Send, ShieldBan, ShieldCheck, Stamp, Trash2, Upload } from 'lucide-vue-next'
 import { computed, reactive, ref } from 'vue'
 
@@ -377,7 +377,7 @@ const smsOverviewFields = computed(() => {
     value: field.sensitive ? (sms[field.key] ? '已安全配置' : '未配置') : (sms[field.key] || '未配置'),
   }))
 })
-const platformDisplayName = computed(() => platform.name || 'Ongrid')
+const platformDisplayName = computed(() => platform.name || '平台')
 const emailTestReady = computed(() => {
   const email = notificationValue.value.email
   return Boolean(email.enabled && email.smtp_host && email.smtp_port && email.sender_email && email.username && email.password)
