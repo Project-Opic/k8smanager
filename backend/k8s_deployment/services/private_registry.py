@@ -183,8 +183,17 @@ def codecare_target(**overrides) -> RegistryTarget:
     返回：返回 ``RegistryTarget``。
     副作用：只读环境变量。
     """
+    # 平台设置（UI 可改）优先于环境变量：运维在界面上改完即生效，不用改 compose。
+    db_values = db_config()
+    merged = {}
+    for field_name in ('mode', 'host', 'project', 'insecure', 'username', 'password', 'offline_dir'):
+        value = db_values.get(field_name)
+        if value not in (None, '', []):
+            merged[field_name] = value
+    merged.update({k: v for k, v in overrides.items() if v not in (None, '')})
+
     mode = str(
-        overrides.get('mode')
+        merged.get('mode')
         or os.getenv('K8S_DEPLOY_REGISTRY_MODE')
         or (MODE_EXTERNAL if os.getenv('K8S_DEPLOY_REGISTRY_HOST') else MODE_LOCAL)
     ).strip().lower()
@@ -193,22 +202,22 @@ def codecare_target(**overrides) -> RegistryTarget:
             'registry_mode_invalid',
             f'镜像仓库模式只能是 {MODE_LOCAL} 或 {MODE_EXTERNAL}，收到 {mode!r}。',
         )
-    host = _clean_host(overrides.get('host') or os.getenv('K8S_DEPLOY_REGISTRY_HOST', ''))
+    host = _clean_host(merged.get('host') or os.getenv('K8S_DEPLOY_REGISTRY_HOST', ''))
     project = _clean_project(
-        overrides.get('project') or os.getenv('K8S_DEPLOY_REGISTRY_PROJECT', '')
+        merged.get('project') or os.getenv('K8S_DEPLOY_REGISTRY_PROJECT', '')
     )
     insecure = _as_bool(
-        overrides.get('insecure', os.getenv('K8S_DEPLOY_REGISTRY_INSECURE')),
+        merged.get('insecure', os.getenv('K8S_DEPLOY_REGISTRY_INSECURE')),
         default=True,
     )
     username = str(
-        overrides.get('username') or os.getenv('K8S_DEPLOY_REGISTRY_USERNAME', '')
+        merged.get('username') or os.getenv('K8S_DEPLOY_REGISTRY_USERNAME', '')
     )
     password = str(
-        overrides.get('password') or os.getenv('K8S_DEPLOY_REGISTRY_PASSWORD', '')
+        merged.get('password') or os.getenv('K8S_DEPLOY_REGISTRY_PASSWORD', '')
     )
     offline_dir = str(
-        overrides.get('offline_dir') or os.getenv('K8S_DEPLOY_OFFLINE_IMAGES_DIR', '')
+        merged.get('offline_dir') or os.getenv('K8S_DEPLOY_OFFLINE_IMAGES_DIR', '')
     )
     if mode == MODE_EXTERNAL and not host:
         raise PrivateRegistryError(
@@ -219,6 +228,73 @@ def codecare_target(**overrides) -> RegistryTarget:
         mode=mode, host=host, project=project, insecure=insecure,
         username=username, password=password, offline_dir=offline_dir,
     )
+
+
+def db_config() -> dict:
+    """读取平台设置里保存的私有仓库配置（UI「平台设置 → 私有镜像仓库」）。
+
+    参数：无。
+    返回：返回设置字典；未配置、表不可用或值不合法时返回空字典。
+    副作用：只读数据库（EncryptedJSONField 会解密敏感字段）。
+    """
+    try:
+        from ops.models import SystemSetting
+
+        row = SystemSetting.objects.filter(key='k8s.registry').first()
+        value = row.value if row is not None else None
+        return dict(value) if isinstance(value, dict) else {}
+    except Exception:
+        # 迁移未执行 / 数据库不可用时退回环境变量，不能因为读设置失败就部署不了。
+        return {}
+
+
+def save_db_config(payload: dict, keep_mask: str = '********') -> dict:
+    """把 UI 提交的仓库配置写入平台设置（幂等）。
+
+    参数：`payload` 表示表单值；`keep_mask` 表示敏感字段的掩码，收到掩码时保留旧值。
+    返回：返回保存后的设置字典。
+    副作用：写入 ``SystemSetting(key='k8s.registry')``。
+    """
+    from ops.models import SystemSetting
+
+    row, _ = SystemSetting.objects.get_or_create(key='k8s.registry')
+    current = dict(row.value) if isinstance(row.value, dict) else {}
+    incoming = dict(payload or {})
+    if incoming.get('password') in (keep_mask, '', None):
+        incoming.pop('password', None)
+    merged = {**current, **incoming}
+    merged.setdefault('mode', MODE_EXTERNAL if merged.get('host') else MODE_LOCAL)
+    row.value = merged
+    row.description = '私有镜像仓库配置（kubeasz 镜像地址改写与推送目标）'
+    row.save(update_fields=['value', 'description'])
+    return merged
+
+
+def probe(target: RegistryTarget, timeout: int = 8) -> dict:
+    """探测私有仓库是否可达（只做 HTTP 层判断，不改仓库）。
+
+    参数：`target` 表示仓库目标；`timeout` 表示超时秒数。
+    返回：返回 ``{'reachable': bool, 'status': int|None, 'scheme': str, 'message': str}``。
+    副作用：发一次 HTTP 请求。
+    """
+    import requests
+    import urllib3
+
+    urllib3.disable_warnings()
+    last_error = ''
+    for scheme in ('https', 'http'):
+        url = f'{scheme}://{target.host}/v2/'
+        try:
+            response = requests.get(url, timeout=timeout, verify=False)
+            if response.status_code in (200, 401):
+                return {
+                    'reachable': True, 'status': response.status_code, 'scheme': scheme,
+                    'message': f'{url} 可访问（HTTP {response.status_code}）',
+                }
+            last_error = f'{url} 返回 HTTP {response.status_code}'
+        except Exception as exc:  # 网络错误统一归为不可达，并把原因带回前端
+            last_error = f'{url} 不可访问：{str(exc)[:160]}'
+    return {'reachable': False, 'status': None, 'scheme': '', 'message': last_error or '不可达'}
 
 
 def _rewrite_text(text: str, prefix: str, host: str) -> str:

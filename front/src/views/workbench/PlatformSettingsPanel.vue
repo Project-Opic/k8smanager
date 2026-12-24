@@ -11,6 +11,7 @@ import { useAuthStore } from '../../stores/auth'
 import { usePlatformStore } from '../../stores/platform'
 import { localAssetUrl, requireLocalAssetUrl } from '../../utils/localAssets'
 import PlatformSecuritySettings from './PlatformSecuritySettings.vue'
+import K8sRegistrySettingsPanel from './K8sRegistrySettingsPanel.vue'
 
 type SettingRow = {
   id?: number
@@ -865,6 +866,8 @@ watch(() => props.items, () => {
         {{ tab.name }}
       </button>
     </nav>
+
+    <K8sRegistrySettingsPanel v-if="activeTab === 'basic'" />
 
     <div v-if="activeTab === 'basic'" class="platform-settings-grid">
       <section class="platform-settings-card">
