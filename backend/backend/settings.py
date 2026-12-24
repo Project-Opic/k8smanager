@@ -242,6 +242,16 @@ K8S_DEPLOY_REGISTRY_PASSWORD = os.getenv('K8S_DEPLOY_REGISTRY_PASSWORD', '')
 # 离线镜像目录：放了 docker save 产物时，分发阶段改为「本地 load → 重打 tag → 推送」，
 # 不再从 OSS 拉镜像 tar。留空表示仍从制品缓存取。
 K8S_DEPLOY_OFFLINE_IMAGES_DIR = os.getenv('K8S_DEPLOY_OFFLINE_IMAGES_DIR', '').strip()
+# 镜像已预置在私有仓库时不重复推送（内网先把镜像灌好、部署阶段只改写 kubeasz 地址）。
+K8S_DEPLOY_REGISTRY_PRELOADED = os.getenv('K8S_DEPLOY_REGISTRY_PRELOADED', 'false').lower() in {
+    '1',
+    'true',
+    'yes',
+    'on',
+}
+# 本地制品源：目录结构镜像 OSS（index.json + releases/<ver>/manifest.json + releases/<ver>/source/…），
+# 用于内网自备 kubeasz 版本（上游 OSS 上没有的版本，例如 3.7.1）。留空表示只用 OSS。
+K8S_DEPLOY_ARTIFACT_LOCAL_DIR = os.getenv('K8S_DEPLOY_ARTIFACT_LOCAL_DIR', '').strip()
 
 # 集群备份：单个归档的明文上限，超过就在上传前失败而不是把 OSS 撑爆。
 K8S_DEPLOY_BACKUP_MAX_BYTES = int(os.getenv('K8S_DEPLOY_BACKUP_MAX_BYTES', str(8 * 1024 ** 3)))

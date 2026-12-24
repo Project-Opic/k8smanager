@@ -598,18 +598,27 @@ def publish_external(context, runner_instance, deployment, kubeasz_root, release
 
     namespaces = registry_module.registry_namespaces(ezdown.read_text(encoding='utf-8', errors='replace'))
     manifest = artifacts.release_manifest(release)
-    plan = registry_module.build_plan(
-        deployment, manifest, namespaces,
-        push_host=target.push_prefix,
-        pull_prefix=target.pull_prefix,
-    )
-    if not plan:
-        raise PrivateRegistryError(
-            'no_images_to_publish',
-            f'kubeasz {release} 的制品清单里没有本次部署可用的镜像，集群会因拉不到 pause 镜像无法启动。',
+    from django.conf import settings as dj_settings
+    preloaded = bool(getattr(dj_settings, 'K8S_DEPLOY_REGISTRY_PRELOADED', False))
+    if preloaded:
+        # 镜像已灌入私有仓库，不需要制品清单里的 tar 明细，也就不做计划裁剪。
+        plan = []
+    else:
+        plan = registry_module.build_plan(
+            deployment, manifest, namespaces,
+            push_host=target.push_prefix,
+            pull_prefix=target.pull_prefix,
         )
+        if not plan:
+            raise PrivateRegistryError(
+                'no_images_to_publish',
+                f'kubeasz {release} 的制品清单里没有本次部署可用的镜像，集群会因拉不到 pause 镜像无法启动。',
+            )
 
-    context.log('system', f'使用外部私有仓库：{target.pull_prefix}（共 {len(plan)} 个镜像）')
+    if preloaded:
+        context.log('system', f'使用外部私有仓库：{target.pull_prefix}（镜像预置，跳过推送）')
+    else:
+        context.log('system', f'使用外部私有仓库：{target.pull_prefix}（共 {len(plan)} 个镜像）')
     login_method = registry_login(target, cwd=str(root))
     if login_method:
         context.log('system', f'已通过 {login_method} 登录 {target.host}')
@@ -619,6 +628,17 @@ def publish_external(context, runner_instance, deployment, kubeasz_root, release
         context.log('system', 'kubeasz 源码已是私有仓库地址，跳过改写')
     else:
         context.log('system', f'kubeasz 源码已改写 {len(rewrite["changed"])} 个文件 → {target.pull_prefix}')
+
+    if preloaded:
+        # 内网已把该版本镜像灌入私有仓库（见 docs/PRIVATE-REGISTRY.md），
+        # 部署阶段只做地址改写，不再重复推送几百 MB。
+        context.log('system', f'镜像已预置在 {target.pull_prefix}，本次跳过推送')
+        return {
+            'pushed': 0,
+            'plan': plan,
+            'distribution': {'mode': 'external', 'registry': target.pull_prefix, 'preloaded': True},
+            'rewrite': rewrite,
+        }
 
     pushed = 0
     if target.offline_dir:

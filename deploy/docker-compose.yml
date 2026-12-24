@@ -26,6 +26,10 @@ x-app-env: &app-env
   K8S_DEPLOY_REGISTRY_PASSWORD: ${K8S_DEPLOY_REGISTRY_PASSWORD:-}
   # 离线镜像目录：放 docker save 产物即可走「本地 load → 重打 tag → 推送」
   K8S_DEPLOY_OFFLINE_IMAGES_DIR: ${K8S_DEPLOY_OFFLINE_IMAGES_DIR:-/data/offline-images}
+  # 镜像已预置到私有仓库时跳过推送（只改写 kubeasz 镜像地址）
+  K8S_DEPLOY_REGISTRY_PRELOADED: ${K8S_DEPLOY_REGISTRY_PRELOADED:-true}
+  # 本地制品源：内网自备 kubeasz 版本（如 3.7.1）的 index/manifest/source
+  K8S_DEPLOY_ARTIFACT_LOCAL_DIR: ${K8S_DEPLOY_ARTIFACT_LOCAL_DIR:-/data/kubeasz-artifacts}
 
 # 内网 DNS 把仓库域名解析到了不可用地址时，用 REGISTRY_PIN_IP 钉住真实 VIP；
 # 留空则不加 hosts 映射（DNS 正常的环境不需要）。
@@ -44,6 +48,7 @@ services:
       - k8smanager-state:/var/lib/k8smanager
       - k8smanager-uploads:/app/front/public/uploads
       - ${OFFLINE_IMAGES_HOST_DIR:-/opt/opic/offline-images}:/data/offline-images
+      - ${KUBEASZ_ARTIFACTS_HOST_DIR:-/opt/opic/kubeasz-artifacts}:/data/kubeasz-artifacts
     healthcheck:
       test: ["CMD-SHELL", "python -c 'import urllib.request,sys; sys.exit(0 if urllib.request.urlopen(\"http://127.0.0.1:8000/api/v1/public/platform\", timeout=3).status==200 else 1)'"]
       interval: 15s
@@ -64,6 +69,7 @@ services:
       - k8smanager-state:/var/lib/k8smanager
       - k8smanager-uploads:/app/front/public/uploads
       - ${OFFLINE_IMAGES_HOST_DIR:-/opt/opic/offline-images}:/data/offline-images
+      - ${KUBEASZ_ARTIFACTS_HOST_DIR:-/opt/opic/kubeasz-artifacts}:/data/kubeasz-artifacts
     depends_on:
       app:
         condition: service_healthy
