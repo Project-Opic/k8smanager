@@ -40,6 +40,8 @@ import re
 import tarfile
 import shutil
 import subprocess
+import tempfile
+import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Iterable, Sequence
@@ -756,3 +758,278 @@ def publish_external(context, runner_instance, deployment, kubeasz_root, release
         'distribution': {'mode': 'external', 'registry': target.pull_prefix},
         'rewrite': rewrite,
     }
+
+
+# ---- 全量改写：当前源码树 + 本地制品源里的每个版本源码包 ----------------
+
+# 改写完成后源码里不应再出现的旧地址特征（kubeasz 默认的临时 registry 地址）。
+LEGACY_HOST_PATTERNS = ('easzlab.io.local:5000',)
+
+
+def _find_kubeasz_dir(base):
+    """在解压目录里找到真正的 kubeasz 根（含 ezdown 的那一层）。
+
+    参数：`base` 表示解压目标目录。
+    返回：返回 Path；找不到返回 None。
+    副作用：只读目录。
+    """
+    base = Path(base)
+    if (base / 'ezdown').is_file():
+        return base
+    for child in sorted(base.iterdir()):
+        if child.is_dir() and (child / 'ezdown').is_file():
+            return child
+    return None
+
+
+def _scan_leftovers(root):
+    """扫描源码树里残留的旧镜像地址。
+
+    参数：`root` 表示 kubeasz 源码目录。
+    返回：返回命中的相对路径列表（空列表表示校验通过）。
+    副作用：只读文件。
+    """
+    hits = []
+    root = Path(root)
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = [d for d in dirnames if d not in {'.git', 'clusters'}]
+        for filename in filenames:
+            if not (filename.endswith(_TEXT_SUFFIXES) or filename in _TEXT_NAMES):
+                continue
+            path = Path(dirpath) / filename
+            try:
+                text = path.read_text(encoding='utf-8')
+            except (UnicodeDecodeError, OSError):
+                continue
+            if any(pattern in text for pattern in LEGACY_HOST_PATTERNS):
+                hits.append(str(path.relative_to(root)))
+    return hits
+
+
+def _repack_archive(archive, workdir):
+    """把改写后的目录重新打包回同名压缩包。
+
+    参数：`archive` 表示原压缩包路径；`workdir` 表示改写后的目录（保留原层级）。
+    返回：无返回值。
+    副作用：覆盖写入原压缩包。
+    """
+    archive = Path(archive)
+    workdir = Path(workdir)
+    if archive.name.endswith('.zip'):
+        with zipfile.ZipFile(archive, 'w', zipfile.ZIP_DEFLATED) as zf:
+            for path in sorted(workdir.rglob('*')):
+                if path.is_file():
+                    zf.write(path, str(path.relative_to(workdir)))
+        return
+    mode = 'w:gz' if archive.name.endswith(('.tar.gz', '.tgz')) else 'w'
+    with tarfile.open(archive, mode) as tar:
+        for path in sorted(workdir.rglob('*')):
+            tar.add(str(path), arcname=str(path.relative_to(workdir)))
+
+
+def _refresh_source_sha(local_root, release, archive):
+    """源码包被重写后更新清单里的 sha256，避免部署时校验失败。
+
+    参数：`local_root` 表示本地制品源根；`release` 表示版本号；`archive` 表示源码包路径。
+    返回：无返回值。
+    副作用：改写 ``releases/<版本>/manifest.json``。
+    """
+    import hashlib
+
+    manifest_path = Path(local_root) / 'releases' / str(release) / 'manifest.json'
+    if not manifest_path.is_file():
+        return
+    try:
+        payload = json.loads(manifest_path.read_text(encoding='utf-8'))
+    except ValueError:
+        return
+    source = payload.get('source')
+    if not isinstance(source, dict):
+        return
+    digest = hashlib.sha256(Path(archive).read_bytes()).hexdigest()
+    if source.get('sha256') == digest:
+        return
+    source['sha256'] = digest
+    manifest_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding='utf-8')
+
+
+def rewrite_all(target=None, force=True):
+    """把「当前源码树」与「本地制品源里每个版本的源码包」统一改写为目标前缀并校验。
+
+    参数：`target` 表示仓库目标，缺省按 ``codecare_target()`` 取平台设置；
+        `force` 表示已有同前缀标记也重写。
+    返回：返回汇总字典，含 ``ok``、``prefix``、``trees``、``archives``、``errors``。
+    副作用：原地改写源码树与源码包；不触碰集群配置目录（``clusters``）。
+
+    这样点一次「立即改写 kubeasz」，无论是当前已解压的树，还是制品源里新增补的
+    其它 kubeasz 版本（尚未解压），源包里的 ansible/配置都已指向新仓库；
+    部署时 ``ensure_kubeasz_source`` 再解压即可直接用，不会出现半旧半新的地址。
+    """
+    from . import artifacts  # 延迟导入，避免 artifacts -> private_registry 的循环依赖
+
+    target = target or codecare_target()
+    report = {
+        'ok': True, 'prefix': target.pull_prefix, 'host': target.host,
+        'trees': [], 'archives': [], 'errors': [],
+    }
+
+    # 1) 当前已解压的源码树（/etc/kubeasz 之类）
+    current_root = None
+    try:
+        from . import paths
+        current_root = paths.kubeasz_root()
+    except Exception as exc:  # pragma: no cover - 配置缺失时不该让整页报错
+        report['errors'].append(f'取 kubeasz 安装目录失败：{exc}')
+    if current_root is not None and Path(current_root, 'ezdown').is_file():
+        try:
+            result = rewrite_kubeasz_tree(current_root, target, force=force)
+            leftovers = _scan_leftovers(current_root)
+            report['trees'].append({
+                'path': str(current_root),
+                'changed': len(result.get('changed') or []),
+                'skipped': bool(result.get('skipped')),
+                'leftovers': leftovers,
+                'ok': not leftovers,
+            })
+            if leftovers:
+                report['ok'] = False
+        except PrivateRegistryError as exc:
+            report['ok'] = False
+            report['errors'].append(f'{current_root}: {exc}')
+    else:
+        report['note'] = f'当前没有已解压的 kubeasz 源码（{current_root}）'
+
+    # 2) 本地制品源里每个版本的源码包
+    local_root = artifacts.local_root()
+    if local_root is not None:
+        for source_dir in sorted((local_root / 'releases').glob('*/source')):
+            release = source_dir.parent.name
+            for archive in sorted(source_dir.iterdir()):
+                if not archive.is_file() or not archive.name.startswith('kubeasz-'):
+                    continue
+                item = {'path': str(archive), 'release': release, 'ok': True}
+                tmp = Path(tempfile.mkdtemp(prefix='kubeasz-rewrite-'))
+                try:
+                    artifacts._extract_local_archive(archive, tmp, wipe=False)
+                    tree = _find_kubeasz_dir(tmp)
+                    if tree is None:
+                        raise PrivateRegistryError('kubeasz_missing', f'{archive.name} 里没有 ezdown')
+                    result = rewrite_kubeasz_tree(tree, target, force=force)
+                    leftovers = _scan_leftovers(tree)
+                    item.update({'changed': len(result.get('changed') or []), 'leftovers': leftovers})
+                    if leftovers:
+                        item['ok'] = False
+                        report['ok'] = False
+                    _repack_archive(archive, tmp)
+                    _refresh_source_sha(local_root, release, archive)
+                except Exception as exc:
+                    item.update({'ok': False, 'error': str(exc)})
+                    report['ok'] = False
+                    report['errors'].append(f'{archive.name}: {exc}')
+                finally:
+                    shutil.rmtree(tmp, ignore_errors=True)
+                report['archives'].append(item)
+    else:
+        report['note_archives'] = '未配置本地制品源（K8S_DEPLOY_ARTIFACT_LOCAL_DIR），跳过源码包改写'
+
+    return report
+
+
+def _tree_checks(tree, target):
+    """只读校验一棵 kubeasz 源码树是否已完整指向目标仓库。
+
+    参数：`tree` 表示源码目录；`target` 表示仓库目标。
+    返回：返回 ``{'ok', 'leftovers', 'checks'}``，``checks`` 是「检查项 → 是否满足」。
+    副作用：只读文件。
+    """
+    tree = Path(tree)
+    host, prefix = target.host, target.pull_prefix
+    leftovers = _scan_leftovers(tree)
+    checks = {'无旧地址残留': not leftovers}
+
+    config = tree / 'example' / 'config.yml'
+    if config.is_file():
+        text = config.read_text(encoding='utf-8', errors='ignore')
+        checks['INSECURE_REG'] = host in text
+        checks['SANDBOX_IMAGE'] = prefix in text
+
+    containerd = tree / 'roles' / 'containerd' / 'tasks' / 'main.yml'
+    if containerd.is_file():
+        checks['containerd certs.d'] = f'certs.d/{host}' in containerd.read_text(
+            encoding='utf-8', errors='ignore')
+
+    roles = tree / 'roles'
+    if roles.is_dir():
+        hits = 0
+        for dirpath, _dirnames, filenames in os.walk(roles):
+            for filename in filenames:
+                if not (filename.endswith(_TEXT_SUFFIXES) or filename in _TEXT_NAMES):
+                    continue
+                try:
+                    text = (Path(dirpath) / filename).read_text(encoding='utf-8')
+                except (UnicodeDecodeError, OSError):
+                    continue
+                if prefix in text:
+                    hits += 1
+        checks['roles 已指向私有前缀'] = hits > 0
+
+    return {'ok': all(checks.values()) and not leftovers, 'leftovers': leftovers, 'checks': checks}
+
+
+def verify_all(target=None):
+    """校验当前环境里全部 kubeasz（已解压树 + 制品源各版本源码包）是否改写到位。
+
+    参数：`target` 表示仓库目标，缺省取 ``codecare_target()``（平台设置优先）。
+    返回：返回汇总字典，结构同 ``rewrite_all``，另含每项的 ``checks``。
+    副作用：只读；解压源码包到临时目录后立即删除，不改动制品。
+    """
+    from . import artifacts
+
+    target = target or codecare_target()
+    report = {
+        'ok': True, 'prefix': target.pull_prefix, 'host': target.host,
+        'trees': [], 'archives': [], 'errors': [],
+    }
+
+    current_root = None
+    try:
+        from . import paths
+        current_root = paths.kubeasz_root()
+    except Exception as exc:  # pragma: no cover
+        report['errors'].append(f'取 kubeasz 安装目录失败：{exc}')
+    if current_root is not None and Path(current_root, 'ezdown').is_file():
+        checks = _tree_checks(current_root, target)
+        report['trees'].append({'path': str(current_root), **checks})
+        if not checks['ok']:
+            report['ok'] = False
+    else:
+        report['note'] = f'当前没有已解压的 kubeasz 源码（{current_root}）'
+
+    local_root = artifacts.local_root()
+    if local_root is not None:
+        for source_dir in sorted((local_root / 'releases').glob('*/source')):
+            release = source_dir.parent.name
+            for archive in sorted(source_dir.iterdir()):
+                if not archive.is_file() or not archive.name.startswith('kubeasz-'):
+                    continue
+                item = {'path': str(archive), 'release': release}
+                tmp = Path(tempfile.mkdtemp(prefix='kubeasz-verify-'))
+                try:
+                    artifacts._extract_local_archive(archive, tmp, wipe=False)
+                    tree = _find_kubeasz_dir(tmp)
+                    if tree is None:
+                        raise PrivateRegistryError('kubeasz_missing', f'{archive.name} 里没有 ezdown')
+                    item.update(_tree_checks(tree, target))
+                    if not item['ok']:
+                        report['ok'] = False
+                except Exception as exc:
+                    item.update({'ok': False, 'error': str(exc)})
+                    report['ok'] = False
+                    report['errors'].append(f'{archive.name}: {exc}')
+                finally:
+                    shutil.rmtree(tmp, ignore_errors=True)
+                report['archives'].append(item)
+    else:
+        report['note_archives'] = '未配置本地制品源，跳过源码包校验'
+
+    return report

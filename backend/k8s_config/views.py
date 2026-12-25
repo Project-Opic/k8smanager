@@ -195,22 +195,20 @@ class K8sRegistryConfigView(APIView):
 
         action = str(request.data.get('action') or 'test')
         target = private_registry.codecare_target()
-        if action == 'rewrite':
-            root = getattr(dj_settings, 'K8S_DEPLOY_KUBEASZ_ROOT', '')
-            from pathlib import Path as _Path
-
-            if not (_Path(root) / 'ezdown').is_file():
-                # 还没跑过部署时 kubeasz 源码尚未解压；首次部署会自动按新配置改写。
-                return Response({
-                    'rewritten': False,
-                    'pending': True,
-                    'message': f'本地尚未解压 kubeasz 源码（{root}），首次部署时会按当前配置自动改写。',
-            })
+        if action == 'verify':
+            # 只读校验：确认当前环境里全部 kubeasz（已解压树 + 制品源各版本源码包）都已改写到位。
             try:
-                result = private_registry.rewrite_kubeasz_tree(root, target, force=bool(request.data.get('force')))
+                return Response(private_registry.verify_all(target))
             except private_registry.PrivateRegistryError as exc:
-                return Response({'rewritten': False, 'error': exc.message}, status=400)
-            return Response({'rewritten': True, **result})
+                return Response({'ok': False, 'error': exc.message}, status=400)
+        if action == 'rewrite':
+            # 全量改写：当前已解压的源码树 + 本地制品源里每个版本的源码包，并逐项校验残留。
+            # 这样配置一次仓库，包括后续新增补的 kubeasz 版本在内都会指向新地址。
+            try:
+                report = private_registry.rewrite_all(target, force=bool(request.data.get('force', True)))
+            except private_registry.PrivateRegistryError as exc:
+                return Response({'ok': False, 'error': exc.message}, status=400)
+            return Response(report)
         probed = private_registry.probe(target)
         auth = ''
         if probed['reachable'] and target.username:

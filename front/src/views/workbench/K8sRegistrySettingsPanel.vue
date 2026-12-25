@@ -41,6 +41,7 @@ const loading = ref(false)
 const saving = ref(false)
 const testing = ref(false)
 const rewriting = ref(false)
+const verifying = ref(false)
 const message = ref('')
 const error = ref('')
 
@@ -122,19 +123,55 @@ async function rewrite() {
       method: 'POST',
       body: JSON.stringify({ action: 'rewrite', force: true }),
     })
-    if (data?.rewritten) {
-      message.value = data.skipped
-        ? `kubeasz 源码已是 ${data.prefix}，无需改写。`
-        : `已改写 ${data.changed?.length || 0} 个文件 → ${data.prefix}`
-    } else if (data?.pending) {
-      message.value = data.message || '尚未解压 kubeasz 源码，首次部署时会自动改写。'
+    if (data?.ok) {
+      // 全量改写结果：源码树 + 制品源里各版本的源码包，任一残留都会让 ok=false。
+      const trees = data.trees || []
+      const archives = data.archives || []
+      const treeFiles = trees.reduce((sum: number, item: any) => sum + (item.changed || 0), 0)
+      const archiveFiles = archives.reduce((sum: number, item: any) => sum + (item.changed || 0), 0)
+      const parts = [
+        `源码树 ${trees.length} 棵（改写 ${treeFiles} 个文件）`,
+        `源码包 ${archives.length} 个（改写 ${archiveFiles} 个文件）`,
+      ]
+      message.value = `已全部改写为 ${data.prefix}：${parts.join('，')}，校验无旧地址残留。`
+      if (data.note) message.value += `（${data.note}）`
     } else {
-      error.value = data?.error || '改写失败'
+      const errors = (data?.errors || []).join('；')
+      error.value = `改写校验未通过：${errors || data?.error || '仍有旧地址残留，请检查制品源权限'}`
     }
   } catch (exc: any) {
     error.value = exc?.message || '改写失败'
   } finally {
     rewriting.value = false
+  }
+}
+
+/** 只读校验：确认当前环境里全部 kubeasz（已解压树 + 制品源各版本源码包）都已指向配置的仓库。 */
+async function verify() {
+  verifying.value = true
+  message.value = ''
+  error.value = ''
+  try {
+    const data = await api('/k8s/config/registry', {
+      method: 'POST',
+      body: JSON.stringify({ action: 'verify' }),
+    })
+    if (data?.ok) {
+      const trees = data.trees || []
+      const archives = data.archives || []
+      message.value = `验证通过：源码树 ${trees.length} 棵、源码包 ${archives.length} 个均指向 ${data.prefix}，无旧地址残留。`
+      if (data.note) message.value += `（${data.note}）`
+    } else {
+      const failed = [...(data.trees || []), ...(data.archives || [])].filter((item: any) => !item.ok)
+      const detail = failed
+        .map((item: any) => `${item.path}：${(item.leftovers || []).length} 处旧地址残留`)
+        .join('；')
+      error.value = `验证未通过：${detail || (data.errors || []).join('；') || '存在未改写项'}`
+    }
+  } catch (exc: any) {
+    error.value = exc?.message || '验证失败'
+  } finally {
+    verifying.value = false
   }
 }
 
@@ -184,6 +221,7 @@ onMounted(load)
       <button class="primary" type="button" :disabled="saving || loading" @click="save">{{ saving ? '保存中…' : '保存' }}</button>
       <button type="button" :disabled="testing" @click="test">{{ testing ? '测试中…' : '测试连接' }}</button>
       <button type="button" :disabled="rewriting" @click="rewrite">{{ rewriting ? '改写中…' : '立即改写 kubeasz' }}</button>
+      <button type="button" :disabled="verifying" @click="verify">{{ verifying ? '验证中…' : '验证改写' }}</button>
     </div>
 
     <p v-if="message" class="registry-ok">{{ message }}</p>

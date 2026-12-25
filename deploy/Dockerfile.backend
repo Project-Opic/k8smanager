@@ -15,9 +15,33 @@ ENV TZ=Asia/Shanghai \
 
 WORKDIR /app
 
+# 部署链路的系统依赖（kubeasz 的 ansible 默认走 OpenSSH 客户端；sshpass 供密码登录）
+# 构建期经代理访问 debian 源，装完立即清缓存并移除代理配置，运行期不留痕。
+RUN set -eux; \
+    if [ -n "$HTTPS_PROXY" ]; then \
+        printf 'Acquire::http::Proxy "%s";\nAcquire::https::Proxy "%s";\n' "$HTTP_PROXY" "$HTTPS_PROXY" \
+            > /etc/apt/apt.conf.d/99proxy; \
+    fi; \
+    apt-get update -qq; \
+    apt-get install -y -qq --no-install-recommends openssh-client sshpass; \
+    rm -rf /var/lib/apt/lists/* /etc/apt/apt.conf.d/99proxy
+
+# kubeasz 的 inventory 把 ansible_python_interpreter 钉成 /usr/bin/python3，
+# 而 python:3.12-slim 的解释器在 /usr/local/bin —— 平台的预检会检查「平台机上有没有这个路径」，
+# 缺了就会在 02.etcd 阶段以 /bin/sh 报错中断。这里做官方推荐的最小修复：建软链。
+RUN ln -sf /usr/local/bin/python3 /usr/bin/python3 \
+    && ln -sf /usr/local/bin/python3 /usr/bin/python
+
 # 先装依赖，利用层缓存；requirements 变动才重装
 COPY backend/requirements.txt /app/requirements.txt
 RUN pip install --no-cache-dir -i "$PIP_INDEX_URL" -r /app/requirements.txt
+
+# ansible：ezctl 调 ansible-playbook 执行 kubeasz 的 playbook（容器化部署时平台机就是本容器）
+RUN if [ -n "$HTTPS_PROXY" ]; then \
+        pip install --no-cache-dir -i "$PIP_INDEX_URL" --proxy "$HTTPS_PROXY" "ansible-core>=2.16,<2.17"; \
+    else \
+        pip install --no-cache-dir -i "$PIP_INDEX_URL" "ansible-core>=2.16,<2.17"; \
+    fi
 
 COPY backend/ /app/
 
@@ -25,6 +49,11 @@ COPY backend/ /app/
 # 既不依赖 docker daemon，也不受 dockerd 对内网自签仓库的 TLS 限制。
 COPY bin/crane /usr/local/bin/crane
 RUN chmod 0755 /usr/local/bin/crane
+
+# docker CLI：kubeasz 载体镜像（kubeasz-k8s-bin / ext-bin）需要 docker run 把二进制取出来。
+# 只提供客户端，daemon 由 compose 把宿主机 /var/run/docker.sock 挂给 worker。
+COPY bin/docker /usr/local/bin/docker
+RUN chmod 0755 /usr/local/bin/docker
 
 # 运行期目录：SQLite、部署状态、上传文件（compose 挂卷）
 RUN mkdir -p /app/data /var/lib/k8smanager /app/front/public/uploads \

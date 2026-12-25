@@ -1,4 +1,4 @@
-﻿# k8smanager 生产部署栈（HA-INFRA）
+# k8smanager 生产部署栈（HA-INFRA）
 #
 # 三容器：frontend(nginx: SPA + 反代) / app(daphne: API + WebSocket) / worker(部署状态机常驻)
 # 入口由 .141 的 Traefik file provider 承接（deploy/traefik-k8smanager.yml），域名：
@@ -30,6 +30,8 @@ x-app-env: &app-env
   K8S_DEPLOY_REGISTRY_PRELOADED: ${K8S_DEPLOY_REGISTRY_PRELOADED:-true}
   # 本地制品源：内网自备 kubeasz 版本（如 3.7.1）的 index/manifest/source
   K8S_DEPLOY_ARTIFACT_LOCAL_DIR: ${K8S_DEPLOY_ARTIFACT_LOCAL_DIR:-/data/kubeasz-artifacts}
+  # 预置 kubeasz 运行环境（kubelet/kubectl/etcdctl/crictl/helm…）：留空则走 docker run 载体镜像
+  K8S_DEPLOY_CARRIER_BIN_DIR: ${K8S_DEPLOY_CARRIER_BIN_DIR:-/data/carrier-bin}
 
 # 内网 DNS 把仓库域名解析到了不可用地址时，用 REGISTRY_PIN_IP 钉住真实 VIP；
 # 留空则不加 hosts 映射（DNS 正常的环境不需要）。
@@ -49,6 +51,7 @@ services:
       - k8smanager-uploads:/app/front/public/uploads
       - ${OFFLINE_IMAGES_HOST_DIR:-/opt/opic/offline-images}:/data/offline-images
       - ${KUBEASZ_ARTIFACTS_HOST_DIR:-/opt/opic/kubeasz-artifacts}:/data/kubeasz-artifacts
+      - ${CARRIER_BIN_HOST_DIR:-/opt/opic/k8smanager-bin}:/data/carrier-bin:ro
     healthcheck:
       test: ["CMD-SHELL", "python -c 'import urllib.request,sys; sys.exit(0 if urllib.request.urlopen(\"http://127.0.0.1:8000/api/v1/public/platform\", timeout=3).status==200 else 1)'"]
       interval: 15s
@@ -70,6 +73,9 @@ services:
       - k8smanager-uploads:/app/front/public/uploads
       - ${OFFLINE_IMAGES_HOST_DIR:-/opt/opic/offline-images}:/data/offline-images
       - ${KUBEASZ_ARTIFACTS_HOST_DIR:-/opt/opic/kubeasz-artifacts}:/data/kubeasz-artifacts
+      - ${CARRIER_BIN_HOST_DIR:-/opt/opic/k8smanager-bin}:/data/carrier-bin:ro
+      # 载体二进制（kubeuz-k8s-bin/ext-bin）用 docker run 取出，需要宿主机 docker
+      - /var/run/docker.sock:/var/run/docker.sock
     depends_on:
       app:
         condition: service_healthy

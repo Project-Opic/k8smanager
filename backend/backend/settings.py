@@ -188,6 +188,10 @@ else:
     # 而平台绝不调用 ezdown（建这个目录的正是它），所以必须由平台自己建在固定位置：
     # 把源码解压到每次运行的工作区里，等于 ezctl 一启动就 `invalid dir` 退出 1。
     K8S_DEPLOY_KUBEASZ_ROOT = os.getenv('K8S_DEPLOY_KUBEASZ_ROOT', '/etc/kubeasz')
+    # 预置的 kubeasz 运行环境（kubelet/kubectl/etcdctl/crictl/helm 等）。
+    # 容器化部署没有可用的 docker/OSS 时，从这里直接铺进 <kubeasz_root>/bin，
+    # 免去 docker run 载体镜像那一步；留空则沿用原逻辑。
+    K8S_DEPLOY_CARRIER_BIN_DIR = os.getenv('K8S_DEPLOY_CARRIER_BIN_DIR', '')
     # 集群配置与 CA 证书的真实存放处，由 <kubeasz_root>/clusters 软链过来。放在状态根下而不是
     # kubeasz 目录里，是为了让「重解压源码」销毁不了它、工作区 TTL 也清不掉它 —— 扩容与升级
     # 必须复用同一套集群身份，重新生成一次 CA 就等于把在跑的集群踢下线。
