@@ -852,10 +852,17 @@ def _carrier_plan(kubeasz_root, release, host_platform):
                 f'无法确定 {carrier["prefix"]} 该用哪个版本。制品与源码可能不一致，'
                 '请重新同步该版本后再部署。',
             )
+        # 镜像统一走私有仓库前缀（规则：全部镜像放在 registry.cic.cmbchina.cn/ks）；
+        # 清单里的条目仍按裸前缀匹配，历史清单不必重写。
+        try:
+            prefix_host = private_registry.codecare_target().pull_prefix
+        except Exception:
+            prefix_host = ''
+        image = f'{prefix_host}/{carrier["prefix"]}:{tag}' if prefix_host else f'{carrier["prefix"]}:{tag}'
         plan.append({
             **carrier,
             'tag': tag,
-            'image': f'{carrier["prefix"]}:{tag}',
+            'image': image,
             'entry': _select_carrier(manifest, carrier['prefix'], tag, host_platform),
         })
     return plan
@@ -955,6 +962,52 @@ def install_carrier_binaries(context, runner_instance, kubeasz_root, release):
         context.log('system', f'{kubeasz_root}/bin 已是本次需要的版本，跳过二进制准备')
         return {'installed': [], 'skipped': True}
 
+    # 预置运行环境优先：容器化/离线部署没有可用 docker 或 OSS 时，直接从平台机上的目录铺 bin。
+    from django.conf import settings as _settings
+    import shutil as _shutil
+
+    preload = str(getattr(_settings, 'K8S_DEPLOY_CARRIER_BIN_DIR', '') or '').strip()
+    if preload and Path(preload).is_dir():
+        target_bin = kubeasz_root / 'bin'
+        target_bin.mkdir(parents=True, exist_ok=True)
+        import os as _os
+
+        copied = 0
+        for entry in Path(preload).iterdir():
+            destination = target_bin / entry.name
+            # busybox 的多调用链接里可能有悬空符号链接，原样重建即可，不能去读目标文件。
+            if entry.is_symlink():
+                if destination.exists() or destination.is_symlink():
+                    destination.unlink()
+                try:
+                    _os.symlink(_os.readlink(entry), destination)
+                except OSError:
+                    continue
+            elif entry.is_dir():
+                _shutil.copytree(entry, destination, dirs_exist_ok=True)
+            else:
+                _shutil.copy2(entry, destination)
+            copied += 1
+        for name in ('kubelet', 'kubectl', 'etcdctl', 'crictl'):
+            candidate = target_bin / name
+            if candidate.is_file():
+                candidate.chmod(0o755)
+        artifacts.write_marker(marker_path, {
+            'release': str(release),
+            'platform': host_platform,
+            'items': {
+                item['prefix']: {
+                    'tag': item['tag'],
+                    'image': item['image'],
+                    'sha256': str(item['entry'].get('sha256') or ''),
+                }
+                for item in plan
+            },
+            'preload': preload,
+        })
+        context.log('system', f'已从预置目录 {preload} 铺好 kubeasz 运行环境（{target_bin}，{copied} 项）')
+        return {'installed': [f'preload:{preload}'], 'skipped': False, 'preload': True}
+
     cwd = str(kubeasz_root)
     if not _succeeds(context, runner_instance, ['docker', 'version', '--format', '{{.Server.Version}}'],
                      cwd, stage=CARRIER_STAGE):
@@ -966,30 +1019,37 @@ def install_carrier_binaries(context, runner_instance, kubeasz_root, release):
 
     bin_dir = kubeasz_root / 'bin'
     bin_dir.mkdir(parents=True, exist_ok=True)
-    # 取制品失败（对象缺失、网络不通）在本模块也算「载体没备好」，同样换成明确的错误码。
-    try:
-        bucket = artifacts.oss_bucket()
-    except artifacts.ArtifactError as exc:
-        raise RegistryError('carrier_source_unavailable', str(exc)) from exc
+    # OSS 客户端按需创建：本机已有载体镜像（离线/预加载环境）时全程不需要对象存储，
+    # 所以不能在循环外无条件建它 —— 平台没启用 OSS 时这一步会直接把部署打断。
+    bucket = None
     installed = []
     for item in plan:
         context.check_budget()
         context.heartbeat()
-        key = str(item['entry'].get('key') or '')
-        if not key:
-            raise RegistryError(
-                'carrier_artifact_missing',
-                f'制品清单里没有 {item["image"]} 的 tar 对象，请重新同步该版本。',
-            )
-        try:
-            fetched = artifacts.fetch_artifact(
-                bucket, key, item['entry'].get('sha256', ''),
-                on_progress=artifacts.download_progress(context, f'载体镜像 {item["image"]}'),
-            )
-        except artifacts.ArtifactError as exc:
-            raise RegistryError('carrier_source_unavailable', str(exc)) from exc
-        if not _succeeds(context, runner_instance, ['docker', 'image', 'inspect', item['image']],
-                         cwd, stage=CARRIER_STAGE):
+        # 本机已有镜像就直接用：容器化部署里载体镜像常由运维预加载（离线环境也不通 OSS），
+        # 此时不该再要求清单里有 tar 对象，更不该为了同一份镜像去下几百兆。
+        present = _succeeds(context, runner_instance, ['docker', 'image', 'inspect', item['image']],
+                            cwd, stage=CARRIER_STAGE)
+        if not present:
+            if bucket is None:
+                # 取制品失败（对象缺失、网络不通）在本模块也算「载体没备好」，换成明确的错误码。
+                try:
+                    bucket = artifacts.oss_bucket()
+                except artifacts.ArtifactError as exc:
+                    raise RegistryError('carrier_source_unavailable', str(exc)) from exc
+            key = str(item['entry'].get('key') or '')
+            if not key:
+                raise RegistryError(
+                    'carrier_artifact_missing',
+                    f'制品清单里没有 {item["image"]} 的 tar 对象，且本机也没有该镜像，请重新同步该版本。',
+                )
+            try:
+                fetched = artifacts.fetch_artifact(
+                    bucket, key, item['entry'].get('sha256', ''),
+                    on_progress=artifacts.download_progress(context, f'载体镜像 {item["image"]}'),
+                )
+            except artifacts.ArtifactError as exc:
+                raise RegistryError('carrier_source_unavailable', str(exc)) from exc
             _run(context, runner_instance, ['docker', 'load', '-i', str(fetched['path'])],
                  f'导入载体镜像 {item["image"]}', cwd,
                  stage=CARRIER_STAGE, error_code='carrier_load_failed')
