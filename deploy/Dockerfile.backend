@@ -43,6 +43,14 @@ RUN if [ -n "$HTTPS_PROXY" ]; then \
         pip install --no-cache-dir -i "$PIP_INDEX_URL" "ansible-core>=2.16,<2.17"; \
     fi
 
+# kubeasz 的角色用短模块名（pam_limits / sysctl / mount / openssl_* 等），
+# ansible-core 只带 ansible.builtin；缺集合时 playbook 在**解析阶段**就报
+# couldn't resolve module/action，哪怕该角色被 when 跳过。
+RUN set -eux; \
+    if [ -n "$HTTPS_PROXY" ]; then export https_proxy="$HTTPS_PROXY" http_proxy="$HTTP_PROXY"; fi; \
+    ansible-galaxy collection install community.general ansible.posix community.crypto \
+        -p /usr/share/ansible/collections
+
 COPY backend/ /app/
 
 # crane（go-containerregistry）：离线镜像导入与私有仓库推送都走它 —— 直接读写仓库，
