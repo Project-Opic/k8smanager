@@ -1,5 +1,9 @@
 # k8smanager 部署说明（HA-INFRA）
 
+> 平台自身跑在容器里、由 `worker` 执行 kubeasz 安装时，必须先满足镜像与宿主的前置条件
+> （ansible 集合、`/usr/bin/python3`、载体 bin 预置、离线包、节点策略路由等）。
+> 完整清单与常见报错对照见 [docs/CONTAINERIZED-DEPLOY.md](../docs/CONTAINERIZED-DEPLOY.md)。
+
 ## 组成
 
 | 服务 | 作用 | 说明 |
