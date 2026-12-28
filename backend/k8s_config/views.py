@@ -217,3 +217,69 @@ class K8sRegistryConfigView(APIView):
             except private_registry.PrivateRegistryError as exc:
                 return Response({**probed, 'auth': False, 'auth_message': exc.message})
         return Response({**probed, 'auth': bool(auth), 'auth_message': f'已通过 {auth} 登录' if auth else '未配置账号'})
+
+
+class K8sMediaView(APIView):
+    """离线介质：按 kubeasz 的 ezdown 口径校验/补齐某个版本的源码、系统包、镜像与载体。
+
+    ``GET ?release=3.7.1`` 返回校验结果（默认逐个核对镜像）；
+    ``POST {action: verify|sync, release, systems, skip_images}`` 执行校验或补齐。
+    """
+
+    permission_code = 'page.platform.settings'
+
+    def get_permissions(self):
+        """介质操作只在平台设置页可用，统一按管理员校验。"""
+        return [AdminOnlyPermission()]
+
+    def get(self, request):
+        """校验指定版本（``release`` 缺省取配置中心启用的最高版本）。"""
+        release = str(request.query_params.get('release') or '').strip() or self._default_release()
+        if not release:
+            return Response({'ok': False, 'error': '未指定 kubeasz 版本'}, status=400)
+        skip_images = str(request.query_params.get('skip_images') or '').lower() in ('1', 'true', 'yes')
+        return Response(self._run('verify', release, request.query_params.get('systems') or '',
+                                  skip_images=skip_images))
+
+    def post(self, request):
+        """执行 ``verify`` 或 ``sync``。"""
+        action = str(request.data.get('action') or 'verify').strip().lower()
+        release = str(request.data.get('release') or '').strip() or self._default_release()
+        if action not in ('verify', 'sync'):
+            return Response({'ok': False, 'error': 'action 只能是 verify 或 sync'}, status=400)
+        if not release:
+            return Response({'ok': False, 'error': '未指定 kubeasz 版本'}, status=400)
+        return Response(self._run(action, release, request.data.get('systems') or '',
+                                  skip_images=bool(request.data.get('skip_images'))))
+
+    @staticmethod
+    def _default_release():
+        """取配置中心里启用的最高 kubeasz 版本作为默认值。"""
+        from .models import K8sVersionMapping
+
+        versions = [item.kubeasz_version for item in K8sVersionMapping.objects.filter(is_active=True)]
+        if not versions:
+            return ''
+
+        def _key(value):
+            """把版本号转成可比较的整数元组。"""
+            return tuple(int(chunk) if chunk.isdigit() else 0
+                         for chunk in str(value).replace('-', '.').split('.'))
+
+        return sorted(versions, key=_key)[-1]
+
+    @staticmethod
+    def _run(action, release, systems, skip_images=False):
+        """执行介质操作并把异常转成可读错误。"""
+        from k8s_deployment.services import kubeasz_media, private_registry
+
+        tokens = [item.strip() for item in str(systems or '').split(',') if item.strip()]
+        target = private_registry.codecare_target()
+        try:
+            if action == 'sync':
+                return kubeasz_media.sync(release, target=target, systems=tokens or None)
+            return kubeasz_media.verify(
+                release, target=target, systems=tokens or None, check_images=not skip_images,
+            )
+        except kubeasz_media.MediaError as exc:
+            return {'ok': False, 'error': exc.message, 'code': exc.code}

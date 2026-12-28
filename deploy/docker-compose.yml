@@ -36,7 +36,9 @@ x-app-env: &app-env
 # 内网 DNS 把仓库域名解析到了不可用地址时，用 REGISTRY_PIN_IP 钉住真实 VIP；
 # 留空则不加 hosts 映射（DNS 正常的环境不需要）。
 x-extra-hosts: &app-extra-hosts
-  - "registry.example.com:${REGISTRY_PIN_IP:-10.0.0.10}"
+  # 内网 DNS 把仓库域名解析到不可用地址时，把真实域名钉到 VIP。
+  # 域名由 K8S_DEPLOY_REGISTRY_HOST 提供，未配置时保留占位值（不会影响公网环境）。
+  - "${K8S_DEPLOY_REGISTRY_HOST:-registry.example.com}:${REGISTRY_PIN_IP:-10.0.0.10}"
 
 services:
   app:

@@ -1,4 +1,4 @@
-﻿from django.urls import include, path
+from django.urls import include, path
 from rest_framework.routers import DefaultRouter
 
 from . import views
@@ -10,5 +10,6 @@ router.register('k8s/config/systems', views.SupportedOperatingSystemViewSet, bas
 urlpatterns = [
     path('k8s/deploy-options/', views.K8sDeployOptionView.as_view(), name='k8s-deploy-options'),
     path('k8s/config/registry', views.K8sRegistryConfigView.as_view(), name='k8s-registry-config'),
+    path('k8s/config/media', views.K8sMediaView.as_view(), name='k8s-media'),
     path('', include(router.urls)),
 ]

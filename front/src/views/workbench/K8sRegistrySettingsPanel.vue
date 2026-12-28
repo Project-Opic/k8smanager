@@ -42,6 +42,10 @@ const saving = ref(false)
 const testing = ref(false)
 const rewriting = ref(false)
 const verifying = ref(false)
+const mediaBusy = ref(false)
+const mediaRelease = ref('3.7.1')
+const mediaMessage = ref('')
+const mediaError = ref('')
 const message = ref('')
 const error = ref('')
 
@@ -175,6 +179,67 @@ async function verify() {
   }
 }
 
+/** 校验指定版本的离线介质（源码/系统包/镜像/载体），只读。 */
+async function verifyMedia() {
+  if (!mediaRelease.value) {
+    mediaError.value = '请填写 kubeasz 版本'
+    return
+  }
+  mediaBusy.value = true
+  mediaMessage.value = ''
+  mediaError.value = ''
+  try {
+    const data = await api('/k8s/config/media', {
+      method: 'POST',
+      body: JSON.stringify({ action: 'verify', release: mediaRelease.value }),
+    })
+    if (data?.ok) {
+      const images = data.images || {}
+      mediaMessage.value =
+        `校验通过：源码就绪，系统包 ${(data.packages || []).length} 个、载体 ${(data.carriers || []).length} 个、` +
+        `镜像 ${images.total || 0} 个均可拉取。`
+      const warns = data.warnings || []
+      if (warns.length) mediaMessage.value += `（提示：${warns.join('；')}）`
+    } else {
+      const errors = data.errors || [data.error || '校验未通过']
+      mediaError.value = `校验未通过：${errors.join('；')}`
+    }
+  } catch (exc: any) {
+    mediaError.value = exc?.message || '校验失败'
+  } finally {
+    mediaBusy.value = false
+  }
+}
+
+/** 补齐缺失介质：源码按上游地址下载、镜像/载体 crane 复制、系统包从 sys-pkg 镜像抽取。 */
+async function syncMedia() {
+  if (!mediaRelease.value) {
+    mediaError.value = '请填写 kubeasz 版本'
+    return
+  }
+  mediaBusy.value = true
+  mediaMessage.value = ''
+  mediaError.value = ''
+  try {
+    const data = await api('/k8s/config/media', {
+      method: 'POST',
+      body: JSON.stringify({ action: 'sync', release: mediaRelease.value }),
+    })
+    const packages = data?.packages || {}
+    const carriers = data?.carriers || {}
+    const images = data?.images || {}
+    const synced = (packages.synced || []).length + (carriers.synced || []).length + (images.synced || []).length
+    const missing =
+      (packages.missing || []).length + (carriers.missing || []).length + (images.missing || []).length
+    mediaMessage.value = `介质补齐完成：新增 ${synced} 项，仍缺 ${missing} 项。`
+    if (missing) mediaError.value = '仍有缺失，请查看后端日志或先配置代理/私有仓库凭据。'
+  } catch (exc: any) {
+    mediaError.value = exc?.message || '同步失败'
+  } finally {
+    mediaBusy.value = false
+  }
+}
+
 onMounted(load)
 </script>
 
@@ -226,6 +291,15 @@ onMounted(load)
 
     <p v-if="message" class="registry-ok">{{ message }}</p>
     <p v-if="error" class="registry-err">{{ error }}</p>
+
+    <div class="registry-media">
+      <span>离线介质校验（源码 / 系统包 / 镜像 / 载体，口径同 kubeasz ezdown）</span>
+      <input v-model.trim="mediaRelease" type="text" placeholder="kubeasz 版本，如 3.7.1" :disabled="mediaBusy" />
+      <button type="button" :disabled="mediaBusy" @click="verifyMedia">{{ mediaBusy ? '处理中…' : '校验介质' }}</button>
+      <button type="button" :disabled="mediaBusy" @click="syncMedia">补齐介质</button>
+    </div>
+    <p v-if="mediaMessage" class="registry-ok">{{ mediaMessage }}</p>
+    <p v-if="mediaError" class="registry-err">{{ mediaError }}</p>
   </section>
 </template>
 
@@ -329,6 +403,33 @@ onMounted(load)
   color: #fff;
 }
 .registry-actions button:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+.registry-media {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-top: 18px;
+  padding-top: 14px;
+  border-top: 1px dashed rgba(148, 163, 184, 0.25);
+  font-size: 13px;
+  color: #94a3b8;
+}
+.registry-media input {
+  width: 180px;
+}
+.registry-media button {
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  background: transparent;
+  color: #cbd5e1;
+  border-radius: 8px;
+  padding: 6px 12px;
+  cursor: pointer;
+  font-size: 13px;
+}
+.registry-media button:disabled {
   opacity: 0.6;
   cursor: not-allowed;
 }
