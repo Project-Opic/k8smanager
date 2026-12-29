@@ -76,3 +76,30 @@ lb-shared-prep → 10.ex-lb → lb-tuning → cleanup-containers → register
 
 结果：3 节点 Ready（v1.36.6/containerd 2.3.7）、Cilium 3 agent + operator、
 CoreDNS 2/2、metrics-server 1/1；测试 Pod 从私有仓库拉镜像并解析集群 DNS 正常。
+
+## 7. 离线介质：同步与校验
+
+介质口径与 kubeasz 的 `ezdown` 一致，由 `kubeasz_media` 统一管理：
+
+| 类别 | ezdown 等价物 | 平台位置 |
+|---|---|---|
+| 源码包 | 上游 release / codeload | `releases/<ver>/source/kubeasz-<ver>.tar.gz` |
+| 系统包 | `ezdown -P <os>` | `releases/<ver>/packages/<os>.tgz`（从 `easzlab/kubeasz-sys-pkg:<ver>_<os>` 抽出） |
+| 镜像 | `ezdown -D` / `-X <plugin>` | 私有仓库 `<pull_prefix>/<image>` |
+| 载体 | `get_k8s_bin` / `get_ext_bin` | 私有仓库 `easzlab/kubeasz-{k8s,ext}-bin:<tag>` |
+
+```bash
+# 只读校验：源码/系统包/镜像/载体是否齐全（逐个 crane digest 核对）
+python manage.py kubeasz_media verify --release 3.7.1
+python manage.py kubeasz_media verify --release 3.6.7 --skip-images   # 快速模式
+
+# 补齐缺失：源码（走 HTTPS_PROXY）、系统包（crane export）、镜像与载体（crane copy）
+python manage.py kubeasz_media sync --release 3.6.7 --systems ubuntu_22,rocky_8
+```
+
+平台设置 → 基础配置 → 私有镜像仓库 卡片底部也有「校验介质 / 补齐介质」按钮，
+对应接口 `POST /api/v1/k8s/config/media`（`action=verify|sync`）。
+
+校验会给出硬失败项（缺源码、缺系统包、缺镜像、缺清单、`ezctl` 为 CRLF、源码 sha256 与清单不符）
+与提示项（清单版本与源码声明不一致、sys-pkg 版本回退、源码包含 `.git`）。
+**推荐在每次部署前跑一次 `verify`**，尤其是新增 kubeasz 版本或切换操作系统时。
